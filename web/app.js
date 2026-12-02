@@ -1995,7 +1995,7 @@
     var nothing = function () { return null; };
     Promise.all([
       api('/api/stats/series?days=' + days),
-      api('/api/stats/weight?limit=60').catch(function () { return { points: [] }; }),
+      api('/api/stats/weight?limit=365').catch(function () { return { points: [] }; }),
       api('/api/stats/reconcile?days=' + Math.max(days, 14)).catch(nothing),
       api('/api/stats/contributions?days=' + days).catch(nothing),
       api('/api/stats/contributions?by=protein&days=' + days).catch(nothing),
@@ -2154,20 +2154,25 @@
     var note = pts.length > 1
       ? (pts.length < 5
           ? n(pts.length) + ' замера — данных мало, тренд будет гулять.'
-          : n(pts.length) + ' замеров.')
+          : 'Замеров: ' + n(pts.length) + ', первый — ' + shortDate(pts[0].date) + '.')
       : 'Точнее всего — утром, до еды.';
     return card('Вес', body + weightForm(pts),
                 note + ' Нажми на замер, чтобы удалить.');
   }
 
+  /* «18 июн»; год — только не текущий: история веса переходит через Новый год. */
+  function shortDate(iso) {
+    var a = String(iso || '').split('-');
+    if (a.length !== 3) return '';
+    return Number(a[2]) + ' ' + MON[Number(a[1]) - 1] +
+      (Number(a[0]) !== new Date().getFullYear() ? ' ' + a[0] : '');
+  }
+
+  /* §6.12: видно последние 6, «Все замеры» раскрывает остальные на месте — раньше
+     старше шестого замера не было видно нигде. Дельта — к предыдущему замеру. */
   function weightForm(pts) {
-    var rows = pts.slice(-6).reverse().map(function (p) {
-      return '<div class="row" data-wid="' + p.id + '" style="cursor:pointer">' +
-        '<span style="flex-grow:1">' + esc(p.at || '') + '</span>' +
-        '<span class="num">' + n(p.kg, 1) + ' кг</span>' +
-        '<span class="mic" style="width:56px;text-align:right;color:var(--text-faint)">' +
-        'удалить</span></div>';
-    }).join('');
+    state.weightPts = pts;   /* «Все замеры» дорисовывает список на месте, без запроса */
+    var rows = weightRows(pts);
     return '<div class="composer" style="margin:var(--s-3) 0 0">' +
         '<input id="wkg" type="number" inputmode="decimal" step="0.1" min="20" max="400" ' +
           'placeholder="Вес сегодня, кг" ' +
@@ -2177,7 +2182,31 @@
           '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
           'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
           '<path d="M20 6L9 17l-5-5"/></svg></button></div>' +
-      (rows ? '<div class="items" style="padding-left:0">' + rows + '</div>' : '');
+      (rows ? '<div id="wrows" class="items" style="padding-left:0">' + rows + '</div>' : '');
+  }
+
+  function weightRows(pts) {
+    var shown = state.weightAll ? pts : pts.slice(-6);
+    var off = pts.length - shown.length;
+    return shown.map(function (p, i) {
+      var prev = pts[off + i - 1];
+      var d = prev ? Math.round((p.kg - prev.kg) * 10) / 10 : 0;
+      var time = String(p.at || '').split(' ')[1] || '';
+      return '<div class="row" data-wid="' + p.id + '" style="cursor:pointer">' +
+        '<span style="flex-grow:1;white-space:nowrap">' + shortDate(p.date) +
+          (time ? ' <span style="color:var(--text-faint)">' + esc(time) + '</span>' : '') +
+        '</span>' +
+        '<span class="num">' + n(p.kg, 1) + ' кг</span>' +
+        '<span class="num mic" style="width:44px;text-align:right;color:' +
+          (d > 0 ? 'var(--warn)' : 'var(--text-faint)') + '">' +
+          /* Колонки «удалить» нет: на 320 она сталкивала время на вторую строку, а про
+             тап по замеру и так говорит подпись карточки. */
+          (d ? (d > 0 ? '+' : '') + n(d, 1) : '') + '</span></div>';
+    }).reverse().join('') +
+      (off > 0
+        ? '<button class="badge" data-wall="1" style="margin-top:var(--s-2)">Все замеры · ' +
+          n(pts.length) + '</button>'
+        : '');
   }
 
   function saveWeight() {
@@ -2289,20 +2318,54 @@
       '<span><i style="background:var(--surface-3)"></i>мало</span></div>';
   }
 
+  /* §6.12: ось X — время, а не номер замера: две недели без весов иначе сжимались в один
+     шаг, и наклон врал. Кружки — нулевые отрезки с круглым концом и non-scaling-stroke:
+     svg растянут (preserveAspectRatio="none"), и настоящий circle стал бы овалом.
+     Подписи — HTML рядом, а не <text>: растянутый svg растянул бы и буквы. */
   function line(points) {
-    var H = 96, W = 300;
+    var H = 120, W = 300, pad = 8;
     var kg = points.map(function (p) { return p.kg; });
+    var t = points.map(function (p) { return Date.parse(p.date); });
     var lo = Math.min(...kg), hi = Math.max(...kg), span = (hi - lo) || 1;
-    var step = points.length > 1 ? W / (points.length - 1) : 0;
-    var path = points.map(function (p, i) {
-      return (i ? 'L' : 'M') + (i * step) + ' ' + (H - ((p.kg - lo) / span) * (H - 10) - 5);
-    }).join(' ');
-    return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" ' +
-      'aria-label="Линия веса"><path d="' + path + '" fill="none" stroke="var(--data)" ' +
-      'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ' +
-      'vector-effect="non-scaling-stroke"/></svg>' +
-      '<div class="legend"><span>' + n(kg[0], 1) + ' → ' + n(kg[kg.length - 1], 1) + ' кг</span>' +
-      '<span>мин ' + n(lo, 1) + ' · макс ' + n(hi, 1) + '</span></div>';
+    var t0 = t[0], ts = (t[t.length - 1] - t0) || 1;
+    var x = function (i) { return ((t[i] - t0) / ts * W).toFixed(1); };
+    var y = function (v) { return H - pad - (v - lo) / span * (H - 2 * pad); };
+    var last = points.length - 1;
+    var ticks = [hi, (hi + lo) / 2, lo];
+    var stroke = ' fill="none" vector-effect="non-scaling-stroke" stroke-linecap="round"';
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" ' +
+      'aria-label="Вес с ' + shortDate(points[0].date) + ' по ' + shortDate(points[last].date) +
+      '" style="display:block;width:100%;height:' + H + 'px;overflow:visible">' +
+      ticks.map(function (v) {
+        return '<path d="M0 ' + y(v).toFixed(1) + 'H' + W + '" stroke="var(--separator)" ' +
+          'stroke-width="1"' + stroke + '/>';
+      }).join('') +
+      '<path d="' + points.map(function (p, i) {
+        return (i ? 'L' : 'M') + x(i) + ' ' + y(p.kg).toFixed(1);
+      }).join(' ') + '" stroke="var(--data)" stroke-width="2" stroke-linejoin="round"' +
+      stroke + '/>' +
+      '<path d="' + points.slice(0, last).map(function (p, i) {
+        return 'M' + x(i) + ' ' + y(p.kg).toFixed(1) + 'h0';
+      }).join('') + '" stroke="var(--data)" stroke-width="6"' + stroke + '/>' +
+      '<path d="M' + x(last) + ' ' + y(kg[last]).toFixed(1) + 'h0" stroke="var(--warn)" ' +
+        'stroke-width="8"' + stroke + '/></svg>';
+    var axis = ticks.map(function (v) {
+      return '<span style="position:absolute;right:0;top:' + (y(v) / H * 100).toFixed(1) +
+        '%;margin-top:-0.6em;line-height:1.2">' + n(v, 1) + '</span>';
+    }).join('');
+    var midIso = new Date(t0 + ts / 2).toISOString().slice(0, 10);
+    var d = Math.round((kg[last] - kg[0]) * 10) / 10;
+    return '<div class="legend" style="margin:0 0 var(--s-3)"><span class="num">' +
+        n(kg[last], 1) + ' кг</span><span class="num" style="color:' +
+        (d > 0 ? 'var(--warn)' : 'var(--text-muted)') + '">' +
+        (d > 0 ? '+' : '') + n(d, 1) + ' кг с ' + shortDate(points[0].date) + '</span></div>' +
+      '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto;' +
+        'column-gap:var(--s-2);row-gap:var(--s-1)">' + svg +
+        '<div class="mic num" style="position:relative;min-width:30px;height:' + H + 'px">' +
+          axis + '</div>' +
+        '<div class="mic" style="display:flex;justify-content:space-between">' +
+          '<span>' + shortDate(points[0].date) + '</span><span>' + shortDate(midIso) +
+          '</span><span>' + shortDate(points[last].date) + '</span></div></div>';
   }
 
   /* Виды верхней панели. Значения совпадают с ветками в hero() — разъедутся,
@@ -4137,6 +4200,12 @@
        позиции — не кнопка, иначе она была бы вложенной в кнопку приёма. */
     var wrow = e.target.closest('.row[data-wid]');
     if (wrow) return dropWeight(Number(wrow.dataset.wid));
+    if (e.target.closest('[data-wall]')) {
+      /* Только список, на месте: перерисовка всего экрана прыгнула бы наверх (MA-INV-32). */
+      state.weightAll = true;
+      document.getElementById('wrows').innerHTML = weightRows(state.weightPts || []);
+      return;
+    }
 
     /* §6.25: «↻ сегодня» живёт внутри строки позиции — ловим до строки, иначе тап по
        кнопке открыл бы правку веса. */

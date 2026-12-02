@@ -385,7 +385,7 @@ def weight(d: DayContext) -> str:
         lis = "".join(  # «85,2» — запятая, как в аппке и в шапке экрана (FR-8)
             f"<li>{log.measured_at.astimezone(tz):%d.%m} · "
             f"<b>{f'{log.weight_kg:.1f}'.replace('.', ',')}</b> кг</li>"
-            for log in logs[:8]
+            for log in logs  # все (до 60 из контекста): старых замеров иначе не найти нигде
         )
         body += f"<details><summary>📋 Замеры</summary><ul>{lis}</ul></details>"
     return "<h3>⚖️ Вес</h3>" + body
