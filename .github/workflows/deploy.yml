@@ -143,6 +143,27 @@ jobs:
             echo "бот не вышел на polling за 90 с"; exit 1
           '
 
+      # Старые теги образа (D-96). `image prune -f` их не видит: у каждого есть тег, и за
+      # два месяца их стало ~40, диск ушёл в 100 % (02.12.2026). Только после verify: бот
+      # уже на новом образе. Оставляем текущий, один предыдущий (откат) и latest (на него
+      # падает compose без IMAGE_TAG). Остальное — rmi по тегу ЭТОГО репозитория;
+      # finance-bot, postgres и прочее не трогаем, `prune -a` тоже.
+      - name: prune old images
+        continue-on-error: true   # не удалилось — диск подождёт, деплой не красим
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+        run: |
+          ssh -o BatchMode=yes root@"$SSH_HOST" "CUR=${{ github.sha }} bash -s" <<'REMOTE' || true
+          repo=ghcr.io/daniilgreen/nutrition-bot
+          # Свежие сверху по дате создания образа, не по алфавиту хэшей; первый после
+          # текущего — предыдущий, его пропускаем.
+          docker images "$repo" --format '{{.CreatedAt}}\t{{.Tag}}' | sort -r | cut -f2 \
+            | grep -vxE "latest|<none>|$CUR" | tail -n +2 \
+            | while read -r tag; do docker rmi "$repo:$tag" >/dev/null && echo "удалён $tag"; done
+          docker images "$repo" --format '{{.Tag}}'
+          df -h / | tail -1
+          REMOTE
+
       - name: verify miniapp
         env:
           MINIAPP_URL: https://nutrition-calorie.greenjola.win
