@@ -683,6 +683,31 @@ def test_схема_claude_все_поля_обязательны_в_поряд�
     assert "weight_kg" not in NluResult.model_json_schema()["required"]
 
 
+def test_схема_бланка_укладывается_в_лимит_union_и_минус_один_это_null():
+    """AC-305: 26 nullable в ScanReadingOut — 400 у Claude до модели. Сверх лимита числа идут
+    числом с меткой -1; при чтении она снова null. Мелкие схемы не тронуты."""
+    from types import SimpleNamespace
+
+    from app.infrastructure.nlu.schema import NluResult
+    from app.infrastructure.vision.openai_vision import ScanReadingOut
+
+    schema = claude_compat.json_format(ScanReadingOut)["schema"]
+    assert claude_compat._unions(schema) <= claude_compat.UNION_LIMIT
+    assert schema["properties"]["weight_kg"]["type"] == "number"
+    assert "anyOf" in schema["properties"]["sex"]  # не число — остался union
+    assert claude_compat._claude_schema(NluResult)[1] == frozenset()
+
+    data = {n: None for n in ScanReadingOut.model_fields} | {
+        "rows": "Вес 80", "brand": "InBody", "date_text": "08.12.2026", "other_dates": [],
+        "language": "ru",
+    }
+    data |= {n: -1 for n in claude_compat._claude_schema(ScanReadingOut)[1]} | {"weight_kg": 80.4}
+    msg = SimpleNamespace(stop_reason="end_turn",
+                          content=[SimpleNamespace(type="text", text=json.dumps(data))])
+    got = claude_compat.read_json(msg, ScanReadingOut)
+    assert got.weight_kg == 80.4 and got.age is None and got.fat_leg_r_kg is None
+
+
 @pytest.mark.parametrize("code,err", [(401, "authentication_error"), (403, "permission_error"),
                                       (404, "not_found_error")])
 async def test_неверный_ключ_или_модель_без_повторов(code, err, no_backoff):

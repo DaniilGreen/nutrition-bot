@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import logging
 from functools import cache
 from typing import Any, TypeVar
@@ -101,9 +102,41 @@ def json_format(schema: type[BaseModel]) -> dict[str, Any]:
     Все поля — обязательные (AC-267): structured outputs выводит обязательные раньше прочих, и
     `est_note` — рассуждение, стоящее в схеме ПЕРВЫМ, — уезжал бы после чисел, а `confidence` —
     вперёд `items`. Поля и так допускают null; схема OpenAI не трогается."""
+    return {"type": "json_schema", "schema": _claude_schema(schema)[0]}
+
+
+# Structured outputs Claude: не больше 16 полей-union (nullable), иначе 400 до модели
+# у объекта (08.12.2026: бланк InBody, 26 nullable, AC-305). Сверх лимита числовые nullable верхнего уровня
+# идут числом, «нет» — NONE_MARK, и `read_json` возвращает null на место.
+# ponytail: только верхний уровень и только числа — глубже лимит не пробивали; метка −1 годится,
+# пока у таких полей нет законных отрицательных значений.
+UNION_LIMIT = 16
+NONE_MARK = -1
+
+
+@cache
+def _claude_schema(schema: type[BaseModel]) -> tuple[dict[str, Any], frozenset[str]]:
     from anthropic import transform_schema
 
-    return {"type": "json_schema", "schema": _all_required(transform_schema(schema))}
+    out = _all_required(transform_schema(schema))
+    if _unions(out) <= UNION_LIMIT:
+        return out, frozenset()
+    marked = []
+    for name, prop in out.get("properties", {}).items():
+        types = [a.get("type") for a in prop.get("anyOf", ())]
+        if len(types) == 2 and "null" in types and ({"number", "integer"} & set(types)):
+            base = next(t for t in types if t != "null")
+            note = f"{NONE_MARK} — числа нет"
+            desc = f"{prop['description']}; {note}" if prop.get("description") else note
+            out["properties"][name] = {"type": base, "description": desc}
+            marked.append(name)
+    return out, frozenset(marked)
+
+
+def _unions(schema: dict[str, Any]) -> int:
+    """Полей-union у объекта верхнего уровня. Так считает и API: разбор (5 своих + 13 у
+    NluItem) проходит, бланк (26 своих) — 400."""
+    return sum("anyOf" in p for p in schema.get("properties", {}).values())
 
 
 def _all_required(node: Any) -> Any:
@@ -173,7 +206,14 @@ def read_json(message: Any, schema: type[T]) -> T | None:
     Сломанный по схеме ответ — исключение, как у OpenAI: его переповторит вызывающий."""
     if stopped_early(message):
         return None
-    return schema.model_validate_json(answer_text(message))
+    marked = _claude_schema(schema)[1]
+    if not marked:
+        return schema.model_validate_json(answer_text(message))
+    data = json.loads(answer_text(message))  # JSONDecodeError — тоже ValueError, как у pydantic
+    for name in marked:
+        if data.get(name) == NONE_MARK:
+            data[name] = None
+    return schema.model_validate(data)
 
 
 def meter_fields(usage: object) -> dict[str, int]:
