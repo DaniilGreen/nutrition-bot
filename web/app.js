@@ -2995,12 +2995,12 @@
           ? esc('Что съел ' + (state.lastDay ? title(state.lastDay).toLowerCase() : 'в тот день') + '?')
           : 'Что съел? Или скажи голосом') +
         '" value="' + esc(state.text || '') + '">' +
-      (hasText && !rec
-        ? '<button id="sendtext" aria-label="Записать">' +
-          '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
-          'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-          '<path d="M5 12h14M13 6l6 6-6 6"/></svg></button>'
-        : '') +
+      /* Стрелка в разметке всегда, на вводе только переключается видимость (MA-INV-85):
+         подмена поля на первом символе рвала набор клавиатуры, и буква пропадала. */
+      '<button id="sendtext" class="' + (hasText && !rec ? '' : 'hidden') + '" aria-label="Записать">' +
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+        'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M5 12h14M13 6l6 6-6 6"/></svg></button>' +
       '<button id="mic" class="' + (rec ? 'rec' : '') + (hasText ? ' hidden' : '') + '" ' +
         'aria-label="' + (rec ? 'Остановить запись' : 'Записать голосом') + '">' +
         (rec
@@ -4686,18 +4686,12 @@
     /* Имя набора приёма пищи переживает перерисовку дня (фоновую или после отказа). */
     if (e.target.id === 'sessname') { state.sessName = e.target.value; return; }
     if (e.target.id === 'say') {
-      var was = !!(state.text || '').trim();
       state.text = e.target.value;
-      /* Перерисовываем композер только на переходе «пусто ↔ не пусто»:
-         на каждом символе это выбивало бы курсор. */
-      if (was !== !!state.text.trim()) {
-        var c = document.getElementById('composer');
-        if (c) {
-          c.outerHTML = composer();
-          var i = document.getElementById('say');
-          if (i) { i.value = state.text; i.focus(); }
-        }
-      }
+      /* Поле не трогаем (MA-INV-85): только какая из кнопок видна. */
+      var has = !!state.text.trim(), st = document.getElementById('sendtext'),
+          mic = document.getElementById('mic');
+      if (st) st.classList.toggle('hidden', !has || state.recording);
+      if (mic) mic.classList.toggle('hidden', has);
       return;
     }
     if (e.target.id === 'ptotal' || (e.target.dataset && e.target.dataset.pg)) {
