@@ -4767,6 +4767,13 @@
 
   tg.ready();
   tg.expand();
+  /* MA-INV-87: на телефоне весь экран, закрывают стрелкой вниз в шапке Telegram, а не
+     смахиванием. На компьютере полный экран — это развернуть окно, туда не просим. */
+  var atLeast = function (x) { return tg.isVersionAtLeast && tg.isVersionAtLeast(x); };
+  try {
+    if (/^(ios|android)/.test(tg.platform || '') && atLeast('8.0')) tg.requestFullscreen();
+    if (atLeast('7.7')) tg.disableVerticalSwipes();
+  } catch (e) { /* клиент без этих методов — остаёмся в обычном режиме */ }
   applyTopInset();
   if (tg.onEvent) {
     /* Величины меняются на повороте и при переходе в полный экран. */
