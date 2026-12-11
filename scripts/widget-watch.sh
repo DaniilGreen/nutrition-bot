@@ -1,16 +1,16 @@
 #!/bin/sh
 # Ждём, когда Telegram вернёт HTML-виджеты (D-92). Раз в день — тихий тестовый виджет владельцу:
 # отказ NOT_ALLOWED — молчим; прошёл — удаляем его, пишем «виджеты вернули» и больше не проверяем.
-# ponytail: cron + curl, как /opt/healthcheck.sh. Виджеты вернули — скрипт и cron можно удалить.
+# ponytail: cron + curl. Виджеты вернули — скрипт и cron можно удалить.
 #
-# Живёт на сервере как /opt/widget-watch.sh, запускается из /etc/cron.d/widget-watch.
-# Эталон — здесь; деплой его НЕ раскладывает, после правки:
-#   scp scripts/widget-watch.sh root@89.124.97.90:/opt/widget-watch.sh
+# Запускается прямо из checkout на малинке (D-97), crontab daniil_green:
+#   0 3 * * * sh /opt/stacks/burnfat/scripts/widget-watch.sh >>$HOME/widget-watch.log 2>&1
+# Деплой обновляет его вместе с кодом — отдельно раскладывать не нужно.
 set -u
-DONE=/var/lib/widget-watch.done
+DONE=$HOME/.widget-watch.done
 [ -e "$DONE" ] && exit 0
-TOKEN=$(sed -n s/^BOT_TOKEN=//p /opt/burnfat/.env | tr -d "\r\"'")
-CHAT=$(sed -n s/^OWNER_TELEGRAM_ID=//p /opt/finance_bot/.env | tr -d "\r\"'")
+TOKEN=$(sed -n s/^BOT_TOKEN=//p /opt/stacks/burnfat/.env | tr -d "\r\"'")
+CHAT=$(sed -n s/^OWNER_TELEGRAM_ID=//p /opt/stacks/finance-bot/.env | tr -d "\r\"'")
 [ -n "$TOKEN" ] && [ -n "$CHAT" ] || exit 0
 API="https://api.telegram.org/bot$TOKEN"
 

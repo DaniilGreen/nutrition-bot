@@ -1,0 +1,22 @@
+# Малинка (D-97): TLS отдаёт Cloudflare, сюда приходит голый HTTP из cloudflared,
+# поэтому адрес — `:80`, без домена: с доменом Caddy пошёл бы за сертификатом.
+# Фронт отдаёт само приложение (FastAPI + StaticFiles) — здесь чистый reverse_proxy.
+:80 {
+	encode gzip
+
+	# Раздутый upload держит воркера до проверки подписи. 2 МБ — голосовая запись.
+	request_body {
+		max_size 2MB
+	}
+
+	reverse_proxy api:8000
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		# X-Frame-Options НЕ ставим: на web.telegram.org Mini App живёт в iframe.
+		Content-Security-Policy "frame-ancestors https://web.telegram.org https://*.telegram.org"
+		-Server
+	}
+}

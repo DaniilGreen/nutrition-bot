@@ -1,0 +1,42 @@
+# Прод на малинке (D-97) поверх docker-compose.yml. На малинке в .env:
+# COMPOSE_FILE=docker-compose.yml:docker-compose.pi.yml — обычный `docker compose ps/logs`
+# работает без -f. Образы собирает сама малинка (arm64, 8 ГБ), ghcr больше не нужен.
+#
+# Наружу не публикуется НИЧЕГО: аппку выводит cloudflared исходящим туннелем, бот ходит
+# в Telegram сам. На хосте 80/53 заняты AdGuard, а сеть проекта своя — с finance не общая.
+x-image: &image burnfat:${IMAGE_TAG:-local}
+
+services:
+  db:
+    ports: !reset []
+
+  bot:
+    image: *image
+
+  api:
+    image: *image
+    ports: !reset []
+
+  # Свой Caddy вместо общего на VPS: заголовки и предел тела. TLS отдаёт Cloudflare.
+  # Caddyfile запечён в образ, а не смонтирован файлом: `git reset` меняет inode, и
+  # смонтированный файл в контейнере остался бы старым. Тег-хэш → новый образ каждый деплой.
+  web:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM caddy:2-alpine
+        COPY Caddyfile /etc/caddy/Caddyfile
+    image: burnfat-web:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    depends_on:
+      - api
+
+  # Туннель локальный (cloudflared tunnel create burnfat на малинке), маршрут один — в Caddy.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://web:80 run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?нужен токен туннеля Cloudflare в .env}
+    depends_on:
+      - web

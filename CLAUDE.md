@@ -55,44 +55,32 @@ bot (aiogram) / web (FastAPI)  →  application (use-cases + Protocol-порты
 - Нетривиальная логика (ветка/цикл/парсер/деньги/безопасность) → оставляй один runnable-чек
   (assert-`demo()` или маленький `test_*.py`). Ponytail: без фреймворков и фикстур.
 
-## 4. Деплой
+## 4. Деплой (D-97)
 
-**Прод — не этот мак.** Оба бота живут на VPS `89.124.97.90` (с 03.08.2026, ради аптайма:
-мак закрыт → бот мёртв, вечерний итог не уходит). Мак — только dev.
+**Прод — Raspberry Pi `malinka` дома (arm64), не мак и не VPS.** Доступ: `ssh daniil_green@malinka`
+(Tailscale), стек в `/opt/stacks/burnfat`, в его `.env` задан `COMPOSE_FILE`, поэтому там обычный
+`docker compose ps/logs/exec` без `-f`. Наружу ни одного порта: аппка идёт через свой Cloudflare
+Tunnel `burnfat` (`cloudflared` → `web:80` — свой Caddy, `Caddyfile` → `api:8000`), TLS отдаёт
+Cloudflare. Сосед finance живёт рядом в `/opt/stacks/finance-bot` со своим туннелем — не трогать.
 
-**Деплой = пуш в `main`.** GitHub Actions (`.github/workflows/deploy.yml`) сперва гоняет **тесты**
-(job `test` — гейт, красное = деплоя нет), затем идёт по ssh на сервер, делает
-`git reset --hard origin/main`, поднимает compose и проверяет, что бот вышел на polling.
-Ручной прогон без коммита — кнопка **Run workflow** (`workflow_dispatch`). Красный прогон =
-НЕ задеплоено; причина — `gh run view --repo DaniilGreen/nutrition-bot --log-failed`.
+**Деплой = пуш в `main`.** `.github/workflows/deploy.yml`: гейт `test` → `deploy`: CI на время
+прогона входит в tailnet (`tag:ci`, ACL — только `malinka:22`, вход по OIDC, секрета Tailscale нет)
+и шлёт хэш ключом, привязанным к `scripts/deploy_pi.sh`. Малинка сама: `git reset` на хэш → сборка
+arm64 → `up -d` → проверка (бот на образе коммита и на polling, `/health` по HTTPS, корень HTML,
+`/api/me` без подписи 401) → удаляет прошлые образы `burnfat*`. Красный прогон = НЕ задеплоено:
+`gh run view --repo DaniilGreen/nutrition-bot --log-failed`. Руками: на малинке
+`scripts/deploy_pi.sh $(git rev-parse origin/main)`. Ручной прогон без коммита — **Run workflow**.
 
 Порядок правки: 1. спека (если меняется поведение) → 2. код → 3. тесты зелёные →
 4. коммит + **пуш** → 5. дождаться зелёного прогона. README/SPEC держать в соответствии.
 
-- **Образ собирает CI, не сервер (D-59).** Job `image` кладёт его в
-  `ghcr.io/daniilgreen/nutrition-bot:<хэш>`; деплой делает `compose pull` + `up -d --no-build`.
-  bot и api — один образ. `./app` смонтирован из checkout того же хэша. `docker compose up --build`
-  на сервере руками не гонять: это та самая сборка на 1 ГБ, от которой ушли (10.11 она уронила
-  диск в 100 % посреди деплоя, D-53).
-- На сервере `/opt/burnfat`, оверрей `docker-compose.prod.yml` (с 10.11 закреплён `COMPOSE_FILE`
-  в серверном `.env`, голый `docker compose …` берёт его сам): у `db` и `api`
-  `ports: !reset []` — наружу не публикуем (на публичном IP это была бы открытая база с
-  дефолтным паролем). Доступ к БД — `docker compose exec db psql`, к логам —
-  `ssh root@89.124.97.90 'cd /opt/burnfat && docker compose logs -f bot'`.
-- `.env` живёт ТОЛЬКО на сервере (chmod 600), в git его нет. Пересоздал сервер — копируй заново.
-- Бэкапы обеих БД: cron `/etc/cron.d/db-backups`, 04:17, хранение 14 дней в `/opt/backups`.
-- **Диск всего 10 ГБ на два проекта** — это узкое место, а не мелочь. Каждый деплой оставляет
-  слои и кэш сборки; 05.09.2026 шесть деплоев подряд загнали диск в 96%. Деплой сам чистит
-  висячие образы, удаляет старые теги `nutrition-bot` (оставляет текущий, предыдущий и `latest`, D-96)
-  и держит кэш сборки под 512 МБ, плюс `/etc/cron.d/docker-prune` раз в неделю
-  (`/opt/docker-prune.sh`) — он общий на оба проекта. `docker image prune -a` НЕ гонять: под
-  него попадут образы соседа, сейчас не запущенные, но ему нужные.
-- Сторож: `/opt/healthcheck.sh` раз в 10 мин (`/etc/cron.d/healthcheck`) — контейнеры живы и
-  диск < 90%. Проблема → одно сообщение в телегу владельцу, при восстановлении «инцидент
-  закрыт». Дедуп через флаг `/var/run/healthcheck.failing`, чтобы флап не спамил.
-- Ждём возврата виджетов (D-92): `/opt/widget-watch.sh` раз в день (`/etc/cron.d/widget-watch`,
-  эталон `scripts/widget-watch.sh`). Вернули — одно сообщение владельцу, флаг `/var/lib/widget-watch.done`;
-  после этого скрипт и cron можно удалить.
+- БД: `ssh daniil_green@malinka 'cd /opt/stacks/burnfat && docker compose exec db psql -U burnfat burnfat'`.
+- `.env` живёт ТОЛЬКО на малинке (chmod 600), в git его нет.
+- Бэкапы: crontab `daniil_green`, 04:17, 14 дней в `~/backups/burnfat`.
+- Ждём возврата виджетов (D-92): `scripts/widget-watch.sh` из crontab `daniil_green` раз в день.
+  Вернули — одно сообщение владельцу, флаг `~/.widget-watch.done`; после этого строку cron можно удалить.
+- VPS `89.124.97.90`: burnfat там остановлен, база `/opt/burnfat` лежит запасной копией. Caddy соседа
+  (`finance_bot-web-1`) больше нас не обслуживает. `docker image prune -a` и `iptables -F` там не гонять.
 
 ## 5. Коммиты (этот репо)
 
