@@ -16,9 +16,10 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot
-from aiogram.types import InputRichMessage
+from aiogram.types import BufferedInputFile, InputRichMessage
 
 from app.application.body_scans import FRESH_DAYS
+from app.bot import shots
 from app.bot.ui import gather, screens
 from app.bot.widgets import evening, live
 from app.container import Container
@@ -107,6 +108,17 @@ async def _tick(
                 local_date(now, user.timezone, day_start(user.ui_prefs)),
             ):
                 continue
+            if shots.enabled(user):  # FR-51: виджет не ушёл — картинкой; не вышло — rich
+                try:
+                    png = await shots.evening(ctx, local_date(now, user.timezone,
+                                                             day_start(user.ui_prefs)),
+                                              await assistant.streak(user))
+                    if png is not None:
+                        await bot.send_photo(user.telegram_id,
+                                             BufferedInputFile(png, "evening.png"))
+                        continue
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("shot: вечерний итог картинкой не ушёл (%s)", exc)
             with suppress(Exception):  # вечерний итог единым Rich-стилем, как экран «Итог дня»
                 await bot.send_rich_message(
                     chat_id=user.telegram_id,

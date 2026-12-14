@@ -1363,6 +1363,8 @@ async def on_photo(
             if await widgets_card.show(bot, message.chat.id, wdata) is not None:
                 await state.update_data(scan_w=wdata)
                 return
+        if await _shot(message, app_user, lambda: shots.scan(check, app_user.timezone), kb):
+            return  # FR-51: бланк картинкой; кнопки снимаются `edit_reply_markup`, как у текста
         await message.answer(format_scan_card(check, app_user.timezone), reply_markup=kb)
         return
     if isinstance(result, PlateRead):
@@ -3556,7 +3558,13 @@ async def _redraw_day(
     kb = day_nav_keyboard(
         days_ago, dv.meals, dv.timezone, _day_restore(user, dv.day, dv.meals), repeat, dv.day
     )
-    await _day_send(lambda html: _rich_edit(message, html, kb), dv, rem, repeat, note)
+    png = None  # FR-51: день-картинка листается и правится той же картинкой
+    if _is_photo(message) and shots.enabled(user):
+        try:
+            png = await shots.day(dv, rem)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("shot: день не нарисовался (%s)", exc)
+    await _day_send(lambda html: _rich_edit(message, html, kb, png=png), dv, rem, repeat, note)
 
 
 @router.callback_query(F.data.startswith(f"{DAY_REP_PREFIX}:"))
@@ -3750,6 +3758,8 @@ async def _show_history(message: Message, app_user: User, assistant: Assistant) 
         return
     rem, dv = await assistant.day_card(app_user)  # день + стрелки ← →
     kb = day_nav_keyboard(dv.days_ago, dv.meals, dv.timezone, day=dv.day)
+    if await _shot(message, app_user, lambda: shots.day(dv, rem), kb):  # FR-51
+        return
     await _day_send(lambda html: _rich(message, html, kb), dv, rem)
 
 

@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     # telegram id через запятую, `all`; можно смешивать: `owner,357309245`. Пусто — никому.
     widgets_users: str = "owner"
     # FR-51, D-98: кому слать экраны картинкой, когда виджет не ушёл. Та же грамматика, что выше.
-    shots_users: str = "owner"
+    shots_users: str = "all"  # владелец 14.12.2026: картинки — обоим
 
     log_level: str = "INFO"
     db_echo: bool = False

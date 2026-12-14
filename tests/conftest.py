@@ -134,3 +134,12 @@ def fake_container() -> FakeContainer:
         users=InMemoryUserRepo(),
         db=_FakeDb(),
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_shots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Картинки (FR-51) включены всем по умолчанию — тесты rich-экранов их выключают; тесты
+    картинок (`test_shots.py`) включают флаг сами."""
+    import app.bot.shots as shots
+
+    monkeypatch.setattr(shots, "enabled", lambda user: False)

@@ -113,3 +113,63 @@ async def test_правка_карточки_картинкой(monkeypatch: pyt
     text.photo = None
     await handlers._rich_edit(text, "RICH", None)
     assert text.edit_text.called and not text.edit_media.called
+
+
+def test_вторая_волна_svg() -> None:
+    """AC-309: вечер, день истории и бланк InBody — валидный XML; строки итога и предупреждения
+    бланка переносятся целиком, а не режутся."""
+    from datetime import date
+
+    from app.bot.ui.widgets import evening_data
+    from tests.unit.test_bot_week_scan import _check
+    from tests.unit.test_ui_widths import CTXS
+
+    ev = json.loads(evening_data(CTXS["крупный перебор"], date(2026, 11, 10),
+                                 Streak(12, False, 28, 30)))
+    texts = _texts(shots.evening_svg(ev))
+    assert "Итог дня" in " ".join(texts) and all(shots.tw(x, 15) < W_MAX for x in texts)
+    words = " ".join(texts)
+    assert all(w in words for n in ev["nt"] for w in shots.clean(n).split()[:3])
+
+    day = {"t": "Вчера, 9 ноя", "dy": [[2400, 2200, 109], [120, 183, 66], [80, 80, 100],
+                                        [250, 200, 125]],
+           "g": [["18:48–18:56", 900, 1]],
+           "e": [[1, 2, "18:48", UGLY[:60], 300, 600, 30, 20, 70, 1, 0, 1],
+                 [3, 4, "21:00", "чай &amp; мёд", 0, 60, 0, 0, 15, 0, -1, 0]], "mo": 4}
+    texts = _texts(shots.day_svg(day))
+    assert "чай & мёд" in texts and "ещё 4 — в приложении" in texts
+    assert "Приём пищи · 18:48–18:56" in texts
+
+    chk = _check(bad={"weight_kg"}, date_ambiguous=True, foreign=True)
+    from app.bot.formatters import scan_notes, scan_rows
+
+    card = {"hd": "InBody270 · 03.05.2026 08:44", "mk": "180 см", "r": scan_rows(chk),
+            "n": scan_notes(chk)}
+    words = " ".join(_texts(shots.card_svg(card)))
+    assert all(n.split()[-1] in words for n in scan_notes(chk))  # хвост каждой — не обрезан
+
+
+W_MAX = 390 - 2 * 14 + 4  # ширина текста с допуском оценки
+
+
+async def test_день_листается_той_же_картинкой(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AC-309: ← → под днём-картинкой — `editMessageMedia` того же сообщения с клавиатурой дня."""
+    from app.bot import handlers
+
+    async def png(*a: object) -> bytes:
+        return b"PNG"
+
+    async def day_card(user: object, days_ago: int) -> tuple[object, object]:
+        return "rem", SimpleNamespace(days_ago=days_ago, meals=[], timezone="UTC", day=None)
+
+    monkeypatch.setattr(handlers.shots, "enabled", lambda u: True)
+    monkeypatch.setattr(handlers.shots, "day", png)
+    monkeypatch.setattr(handlers, "day_nav_keyboard", lambda *a, **k: "KB")
+    monkeypatch.setattr(handlers, "_day_restore", lambda *a: None)
+    monkeypatch.setattr(handlers.screens, "day", lambda *a, **k: "RICH")
+    msg = AsyncMock()
+    msg.photo = [SimpleNamespace(file_id="x")]
+    await handlers._redraw_day(msg, SimpleNamespace(), SimpleNamespace(day_card=day_card), 1, False)
+    call = msg.edit_media.call_args
+    assert call.args[0].media.data == b"PNG" and call.kwargs["reply_markup"] == "KB"
+    assert not msg.edit_text.called

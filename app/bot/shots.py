@@ -13,7 +13,7 @@ import asyncio
 import json
 import logging
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime
 from html import escape, unescape
 from typing import TYPE_CHECKING, Any
 
@@ -22,8 +22,9 @@ from app.config import get_settings
 if TYPE_CHECKING:
     from app.application.assistant import Assistant
     from app.application.entities import Meal, User
-    from app.application.results import Remaining
+    from app.application.results import DayView, Remaining
     from app.bot.ui.context import DayContext
+    from app.domain.streak import Streak
 
 logger = logging.getLogger(__name__)
 
@@ -126,17 +127,19 @@ def pill(right: float, y: float, text: str) -> tuple[str, float]:
 
 
 def doc(body: list[str], h: float) -> str:
+    """Плоский фон + зелёный отлив только в правом верхнем углу 260×260. Градиенты во весь кадр
+    стоили 0,4 с из 0,57 на малинке (замер 14.12.2026): заливка градиентом считается на каждый
+    пиксель, а 1170 × 1300 — 1,5 млн пикселей. Отлив дальше угла всё равно прозрачный."""
     h = round(h)
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{h}" viewBox="0 0 {W} {h}"'
         f' font-family="{FONT}">'
-        '<defs><linearGradient id="bg" x1="0" y1="0" x2="0.35" y2="1">'
-        '<stop offset="0" stop-color="#22262c"/><stop offset="1" stop-color="#131518"/>'
-        '</linearGradient><radialGradient id="sh" cx="1" cy="0" r="0.9">'
+        '<defs><radialGradient id="sh" cx="1" cy="0" r="1">'
         '<stop offset="0" stop-color="#34c759" stop-opacity="0.2"/>'
-        '<stop offset="0.62" stop-color="#34c759" stop-opacity="0"/></radialGradient></defs>'
-        f'<rect width="{W}" height="{h}" fill="url(#bg)"/>'
-        f'<rect width="{W}" height="{h}" fill="url(#sh)"/>' + "".join(body) + "</svg>"
+        '<stop offset="1" stop-color="#34c759" stop-opacity="0"/></radialGradient></defs>'
+        f'<rect width="{W}" height="{h}" fill="#1b1e22"/>'
+        f'<rect x="{W - 260}" width="260" height="{min(260, h)}" fill="url(#sh)"/>'
+        + "".join(body) + "</svg>"
     )
 
 
@@ -153,7 +156,10 @@ def kg(x: float, sign: bool = False) -> str:
 
 
 def header(title: str, sub: str) -> str:
-    return spans(P, 36, [(clean(title).strip(), 22, T, True), ("  " + sub, 13, M, False)])
+    title = fit(clean(title).strip(), 22, W - 2 * P, True)
+    room = W - 2 * P - tw(title, 22, True) - 8
+    sub = fit(sub, 13, room) if sub and room > 40 else ""
+    return spans(P, 36, [(title, 22, T, True), ("  " + sub, 13, M, False)])
 
 
 # --- экраны ------------------------------------------------------------------------------------
@@ -256,22 +262,137 @@ def meal_svg(d: dict[str, Any]) -> str:
             body.append(f'<rect x="{P + 14}" y="{y - 29:.1f}" width="{W - 2 * P - 28}" height="1"'
                         ' fill="#fff" fill-opacity="0.07"/>')
     y1 = y0 + rh * len(items) + 10 + 10
-    dy = d.get("dy") or []
-    if dy:
-        body.append(card(y1, 2 * 74 + 16))
-        colw = (W - 2 * P - 28 - 22) / 2
-        for i, (c, goal, pct) in enumerate(dy[:4]):
-            label, color = _DAY[i]
-            x = P + 14 + (i % 2) * (colw + 22)
-            y = y1 + 14 + (i // 2) * 74
-            done = (c - k[i]) / goal if goal else 0
-            this = k[i] / goal if goal else 0
-            body += [t(x, y + 14, label, 13, M),
-                     t(x + colw, y + 14, f"{pct}%", 13, T, bold=True, anchor="end"),
-                     spans(x, y + 40, [(num(c), 19, T, True), (f" / {num(goal)}", 19, M, False)]),
-                     bar(x, y + 52, colw, [(done, color, 1), (this, color, 0.55)])]
-        y1 += 2 * 74 + 16
+    if d.get("dy"):
+        y1 = grid(body, y1, d["dy"], k)
     return doc(body, y1 + 14)
+
+
+def grid(body: list[str], y1: float, dy: list[list[float]], part: list[float] | None = None
+         ) -> float:
+    """Карточка дня 2×2: Ккал/Белок/Жир/Углеводы «съедено / цель» с баром. `part` — доля этой
+    записи: её кусок бара бледнее. → низ карточки."""
+    body.append(card(y1, 2 * 74 + 16))
+    colw = (W - 2 * P - 28 - 22) / 2
+    for i, (c, goal, pct) in enumerate(dy[:4]):
+        label, color = _DAY[i]
+        x = P + 14 + (i % 2) * (colw + 22)
+        y = y1 + 14 + (i // 2) * 74
+        this = part[i] / goal if goal and part else 0
+        done = c / goal - this if goal else 0
+        over = goal and c > goal
+        body += [t(x, y + 14, label, 13, M),
+                 t(x + colw, y + 14, f"{pct}%", 13, DG if over and i == 0 else T, bold=True,
+                   anchor="end"),
+                 spans(x, y + 40, [(num(c), 19, T, True), (f" / {num(goal)}", 19, M, False)]),
+                 bar(x, y + 52, colw, [(done, color, 1), (this, color, 0.55)])]
+    return y1 + 2 * 74 + 16
+
+
+def wrap(text: str, size: float, max_w: float, bold: bool = False) -> list[str]:
+    """Перенос по словам под ширину (оценка `tw`). Строки текста-итога и предупреждений бланка
+    не режутся — переносятся целиком."""
+    lines: list[str] = []
+    for word in clean(text).split():
+        if lines and tw(lines[-1] + " " + word, size, bold) * 1.05 <= max_w:  # запас оценки
+            lines[-1] += " " + word
+        else:
+            lines.append(word)
+    return lines
+
+
+def para(body: list[str], y: float, text: str, size: float = 15, fill: str = T,
+         max_w: float = W - 2 * P, x: float = P, lh: float = 1.4) -> float:
+    """Абзац с переносами. → y под ним."""
+    for line in wrap(text, size, max_w):
+        body.append(t(x, y, line, size, fill))
+        y += size * lh
+    return y
+
+
+def _macros(e: list[float]) -> list[tuple[str, float, str, bool]]:
+    return [("Б ", 14, M, False), (num(e[1]), 14, T, True), ("  ·  Ж ", 14, M, False),
+            (num(e[2]), 14, T, True), ("  ·  У ", 14, M, False), (num(e[3]), 14, T, True)]
+
+
+def evening_svg(d: dict[str, Any]) -> str:
+    """«🌙 Итог дня»: съедено к цели, КБЖУ дня, строки итога (перебор, белок, неделя, якорь)."""
+    e, g = d["e"], d["g"]
+    body = [header("Итог дня", d["dl"])]
+    if d.get("s"):
+        body.append(pill(W - P, 20, str(d["s"]))[0])
+    over = e[0] > g[0]
+    body.append(spans(P, 104, [(num(e[0]), 58, DG if over else T, True),
+                               (f" из {num(g[0])} ккал", 18, M, False)]))
+    dy = [[e[i], g[i], round(e[i] / g[i] * 100) if g[i] else 0] for i in range(4)]
+    y = grid(body, 126, dy) + 30
+    notes = list(d.get("nt") or [])
+    if d.get("lo"):
+        notes.insert(0, "Записано меньше 40 % цели — похоже, не всё попало в бота.")
+    for n in notes:
+        y = para(body, y, plain(n), 15, T) + 10
+    return doc(body, y - 4)
+
+
+def day_svg(d: dict[str, Any]) -> str:
+    """«🗒 История»: день к цели и записи по времени, приёмы пищи — группой (без 🗑 и стрелок:
+    они — клавиатурой под картинкой)."""
+    body = [header(plain(d["t"]), "")]
+    y = grid(body, 52, d["dy"]) + 34
+    rows, groups = d.get("e") or [], d.get("g") or []
+    if not rows:
+        body.append(t(P, y, "В этот день записей нет", 15, M))
+        return doc(body, y + 26)
+    shown = -2
+    for r in rows:
+        gi = r[10]
+        if gi >= 0 and gi != shown:
+            when, kcal, est = groups[gi]
+            body += [t(P, y, f"Приём пищи · {when}", 13, M, bold=True),
+                     t(W - P, y, ("≈" if est else "") + num(kcal), 13, M, bold=True,
+                       anchor="end")]
+            y += 26
+        shown = gi
+        kcal = ("≈" if r[9] else "") + num(r[5])
+        x = P + (14 if gi >= 0 else 0)
+        name = fit(plain(r[3]), 16, W - P - (x + 50) - tw(kcal, 16, True) - 12)
+        grams = f"{r[4]} г · " if r[4] else ""
+        body += [t(x, y, r[2], 15, M), t(x + 50, y, name, 16, T),
+                 t(W - P, y, kcal, 16, T, bold=True, anchor="end"),
+                 t(x + 50, y + 21, f"{grams}Б{r[6]} Ж{r[7]} У{r[8]}", 13, M)]
+        y += 52
+    if d.get("mo"):
+        body.append(t(P, y, f"ещё {d['mo']} — в приложении", 13, M))
+        y += 24
+    return doc(body, y - 14)
+
+
+def card_svg(d: dict[str, Any]) -> str:
+    """Общая карточка `card_data` (бланк InBody): строки «название — значение», подстрока —
+    переносом, ⚠ — жёлтым; предупреждения под списком — все, переносом (MA-INV-50)."""
+    body = [header(plain(d["hd"]), plain(d.get("mk", "")))]
+    rows = d.get("r") or []
+    y0, y = 52, 52 + 8
+    inner = []
+    for i, (name, value, sub, _off, _) in enumerate(rows):
+        name, value, sub = plain(name), plain(value), plain(sub)
+        warn = name.startswith("⚠")
+        name = name.lstrip("⚠ ").strip()
+        vw = tw(value, 16, True)
+        line = y + 28
+        if i:
+            inner.append(f'<rect x="{P + 14}" y="{y:.1f}" width="{W - 2 * P - 28}" height="1"'
+                         ' fill="#fff" fill-opacity="0.07"/>')
+        inner += [t(P + 14, line, fit(name, 15, W - 2 * P - 28 - vw - 12), 15, WA if warn else T),
+                  t(W - P - 14, line, value, 16, WA if warn else T, bold=True, anchor="end")]
+        y = line + 14
+        if sub:
+            y = para(inner, y + 6, sub, 13, M, W - 2 * P - 28, P + 14) - 6
+    body.append(card(y0, y - y0 + 6))
+    body += inner
+    y += 6 + 28
+    for n in d.get("n") or []:
+        y = para(body, y, plain(n), 14, WA) + 8
+    return doc(body, y - 6)
 
 
 _CELLS = {1: OK, 2: WA, 3: DG}
@@ -392,7 +513,7 @@ def png(svg: str) -> bytes:
 async def _draw(svg: str | None) -> bytes | None:
     if svg is None:
         return None
-    return await asyncio.to_thread(png, svg)  # ~0,1 с CPU — не держим цикл событий
+    return await asyncio.to_thread(png, svg)  # ~0,3 с CPU на малинке — не держим цикл событий
 
 
 async def today(assistant: Assistant, user: User) -> bytes | None:
@@ -430,6 +551,34 @@ async def week(ctx: DayContext) -> bytes | None:
     if isinstance(v, str):  # «записей нет» — экран текстом
         return None
     return await _draw(week_svg(json.loads(week_data(v, dict(ctx.macros7), ctx.days[-1][0]))))
+
+
+async def evening(ctx: DayContext, day: date, streak: Streak | None) -> bytes | None:
+    from app.bot.ui.widgets import evening_data
+
+    return await _draw(evening_svg(json.loads(evening_data(ctx, day, streak))))
+
+
+async def day(dv: DayView, rem: Remaining) -> bytes | None:
+    from app.bot.ui.widgets import day_data
+
+    return await _draw(day_svg(json.loads(day_data(dv, rem))))
+
+
+async def scan(check: Any, tz: str) -> bytes | None:
+    """Бланк InBody: те же строки и ВСЕ предупреждения, что у текста (`scan_rows`/`scan_notes`).
+    Без `card_data`: его бюджет 1 КБ — для виджета, картинке он не нужен."""
+    from zoneinfo import ZoneInfo
+
+    from app.bot.formatters import scan_notes, scan_rows
+
+    s = check.scan
+    who = " · ".join(x for x in (f"{s.height_cm:g} см" if s.height_cm else "",
+                                 f"{s.age} лет" if s.age else "") if x)
+    when = f"{s.measured_at.astimezone(ZoneInfo(tz)):%d.%m.%Y %H:%M}"
+    mark = " · ".join(x for x in (when, who) if x)
+    return await _draw(card_svg({"hd": s.device or "InBody", "mk": mark, "r": scan_rows(check),
+                                 "n": scan_notes(check)}))
 
 
 async def weight(points: list[tuple[datetime, float]], tz: str, target: str) -> bytes | None:
