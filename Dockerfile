@@ -6,6 +6,11 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# FR-51 (D-98): шрифт экранов-картинок — Inter, под него размечены SVG (`app/bot/shots.py`).
+# Слой до пакетов: правка кода и зависимостей его не пересобирает.
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-inter \
+    && apt-get clean && find /var/lib/apt/lists -type f -delete
+
 # Зависимости — до кода: правка `app/` не должна переустанавливать пакеты. Раньше `COPY app`
 # стоял перед `pip install`, и каждый деплой собирал образы заново (сотни МБ на образ, их два):
 # 10.11.2026 это забило диск сервера в 100% посреди деплоя. Пакет ставится editable на пустую

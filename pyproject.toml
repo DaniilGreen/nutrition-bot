@@ -11,6 +11,7 @@ dependencies = [
     # ponytail: <3.32 — там widget_query и Message.widget типизированы, а мы читаем их из
     # model_extra (D-45) и шлём Message(widget={}); переход — D-93, после возврата виджетов.
     "aiogram>=3.13,<3.32",
+    "resvg-py>=0.5,<0.6",  # FR-51: экраны SVG → PNG без браузера (D-98)
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "sqlalchemy[asyncio]>=2.0",

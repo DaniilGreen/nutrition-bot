@@ -29,10 +29,12 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
+    BufferedInputFile,
     CallbackQuery,
     ErrorEvent,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InputMediaPhoto,
     InputRichMessage,
     Message,
     ReplyKeyboardMarkup,
@@ -72,7 +74,7 @@ from app.application.results import (
     WeightLogged,
     WeightTrend,
 )
-from app.bot import coach_chat, quick
+from app.bot import coach_chat, quick, shots
 from app.bot.formatters import (  # текстовые подсказки внутри диалога (не экраны)
     SCAN_REFUSAL,
     format_goal_proposal,
@@ -1074,13 +1076,21 @@ async def _save_session_set(
     ):
         await _rich_edit_at(bot, message.chat.id, card_id,
                             f"<h3>📌 Вошло в набор «{escape(name, quote=False)}»</h3>"
-                            "<p>Карточка набора — ниже.</p>", None)
+                            "<p>Карточка набора — ниже.</p>", None,
+                            shot=lambda: shots.merged(name))
     if flag and bot is not None and await widgets_meal.show(  # FR-49.4: набор — виджетом
         bot, message.chat.id, user, assistant, logged,
         head=f"📌 Пиши «{name[:40]}»",  # набор = его имя, подписи нет (FR-47, D-75)
     ):
         return
-    ctx, sess = await gather(assistant, user), await _session(user, assistant, logged.meal.id)
+    sess = await _session(user, assistant, logged.meal.id)
+    if await _shot(
+        message, user, lambda: shots.meal(assistant, user, logged.meal, left=logged.remaining,
+                                          head=f"📌 Пиши «{name[:40]}»"),
+        meal_actions_keyboard(logged.meal, None, sess, trash=False),
+    ):
+        return
+    ctx = await gather(assistant, user)
     await _rich(
         message, screens.meal_card(ctx, logged, saved=True, session=sess),
         meal_actions_keyboard(logged.meal, None, sess, trash=False),
@@ -2427,6 +2437,7 @@ async def _redraw_card(message: Message, user: User, assistant: Assistant, meal_
     await _rich_edit(
         message, screens.meal_card(ctx, logged, edited=True, session=sess),
         meal_actions_keyboard(meal, _live_restore(user, meal_id, "c", meal), sess),
+        png=await _card_png(message, user, assistant, meal),
     )
 
 
@@ -2517,6 +2528,7 @@ async def on_item_del(
         await _rich_edit(
             callback.message, screens.meal_card(ctx, result, edited=True, session=sess),
             meal_actions_keyboard(result.meal, back, sess),
+            png=await _card_png(callback.message, app_user, assistant, result.meal),
             fallback_text=(
                 f"🗑 Убрал: {escape(item.name_snapshot)} · "
                 f"запись теперь {round(result.meal.totals.kcal)} ккал"
@@ -2618,6 +2630,7 @@ async def on_restore(
         await _rich_edit(
             callback.message, screens.meal_card(ctx, result, restored=True, session=sess),
             meal_actions_keyboard(meal, None, sess),
+            png=await _card_png(callback.message, app_user, assistant, meal),
             fallback_text=f"⏪ Вернул: {what} · {kcal} ккал",
         )
 
@@ -2712,9 +2725,13 @@ async def _weight_card(
 
 
 async def _rich_edit_at(
-    bot: Bot, chat_id: int, message_id: object, html: str, markup: InlineKeyboardMarkup | None
+    bot: Bot, chat_id: int, message_id: object, html: str, markup: InlineKeyboardMarkup | None,
+    *, shot: Callable[[], Awaitable[bytes | None]] | None = None,
 ) -> bool:
-    """`_rich_edit` по id: ответ на «✍️ Своё» — новое сообщение, а править надо карточку выше."""
+    """`_rich_edit` по id: ответ на «✍️ Своё» — новое сообщение, а править надо карточку выше.
+
+    FR-51: по id не видно, фото ли карточка. Сперва текст; Telegram ответил «текста нет» — это
+    карточка-картинка: рисуем `shot` и правим `editMessageMedia` (рисуем только тогда)."""
     if not isinstance(message_id, int):
         return False
     try:
@@ -2725,6 +2742,16 @@ async def _rich_edit_at(
     except TelegramBadRequest as exc:
         if "not modified" in str(exc).lower():
             return True
+        png = await shot() if shot is not None and "no text" in str(exc).lower() else None
+        if png is not None:
+            try:
+                await bot.edit_message_media(chat_id=chat_id, message_id=message_id,
+                                             media=_photo(png), reply_markup=markup)
+                return True
+            except TelegramBadRequest as exc2:
+                if "not modified" in str(exc2).lower():
+                    return True
+                exc = exc2
         logger.warning("правка карточки не удалась: %s", exc)
         return False
     return True
@@ -2769,7 +2796,8 @@ async def _finish_typed(
     bot = message.bot
     assert bot is not None
     html, markup = await _weight_card(user, assistant, logged)
-    if not await _rich_edit_at(bot, message.chat.id, data.get("iw_card"), html, markup):
+    if not await _rich_edit_at(bot, message.chat.id, data.get("iw_card"), html, markup,
+                               shot=lambda: _card_png(None, user, assistant, logged.meal)):
         await _rich(message, html, markup)
     trace = escape(trace, quote=False)
     if not await _say_prompt(bot, message.chat.id, data.get("iw_prompt"), trace):
@@ -3012,7 +3040,7 @@ async def on_item_weight(
     await callback.answer(trace[:200])
     html, markup = await _weight_card(app_user, assistant, result)
     await _rich_edit(
-        card, html, markup,
+        card, html, markup, png=await _card_png(card, app_user, assistant, result.meal),
         fallback_text=f"{escape(trace)} · запись теперь {round(result.meal.totals.kcal)} ккал",
     )
 
@@ -3151,7 +3179,10 @@ async def _show_fix(
         logged = MealLogged(meal=result.meal, remaining=result.remaining)
         html = screens.meal_card(ctx, logged, edited=True, session=sess)
         markup = meal_actions_keyboard(result.meal, restore, sess)
-    keep = None if await _rich_edit_at(bot, message.chat.id, card_id, html, markup) else markup
+    meal = result.meal
+    shot = (lambda: _card_png(None, user, assistant, meal)) if meal is not None else None
+    keep = None if await _rich_edit_at(bot, message.chat.id, card_id, html, markup,
+                                       shot=shot) else markup
     trace = escape(_fix_trace(result), quote=False)
     if not await _say_prompt(bot, message.chat.id, prompt_id, trace, keep):
         await message.answer(trace, reply_markup=keep)
@@ -3667,6 +3698,9 @@ async def _show_today(message: Message, app_user: User, assistant: Assistant) ->
         and await widgets_live.show_today(bot, message.chat.id, app_user, assistant)
     ):
         return
+    if await _shot(message, app_user, lambda: shots.today(assistant, app_user),
+                   diary_nav_keyboard()):  # FR-51: виджет не ушёл — картинкой
+        return
     await _rich(message, screens.today(await gather(assistant, app_user)), diary_nav_keyboard())
 
 
@@ -3681,6 +3715,8 @@ async def _show_week(
         and await widgets_week.show(message.bot, message.chat.id, ctx)
     ):
         return
+    if await _shot(message, app_user, lambda: shots.week(ctx), open_in_app("tot-week")):  # FR-51
+        return
     await _rich(message, screens.week(ctx), open_in_app("tot-week"))
 
 
@@ -3693,6 +3729,13 @@ async def _show_weight(message: Message, app_user: User, assistant: Assistant) -
         and await widgets_live.show_weight(
             message.bot, message.chat.id, ctx.weight_points, ctx.weight.timezone, ctx.goal.target
         )
+    ):
+        return
+    burn = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text="🔥 Реальный расход", callback_data=widgets_burn.CALLBACK)]])
+    if len(ctx.weight_points) >= 2 and await _shot(  # FR-51: линия веса картинкой
+        message, app_user,
+        lambda: shots.weight(ctx.weight_points, ctx.weight.timezone, ctx.goal.target), burn,
     ):
         return
     await _rich(message, screens.weight(ctx))
@@ -3819,13 +3862,30 @@ async def _rich(
 
 async def _rich_edit(
     message: Message, html: str, markup: InlineKeyboardMarkup | None = None,
-    *, fallback_text: str | None = None,
+    *, fallback_text: str | None = None, png: bytes | None = None,
 ) -> None:
     """Править rich-сообщение НА МЕСТЕ (edit_text расширен полем rich_message в Bot API 10.1).
 
     Так навигация ←→ и правка карточки не «прыгают» в конец чата, а повторный тап по кнопке даёт
     «message is not modified» вместо второй карточки. Недоступно (>48 ч) — шлём заново.
+
+    FR-51: `png` — та же карточка картинкой, правится `editMessageMedia` вместе с клавиатурой.
+    Фото без картинки нового состояния («запись отменена») в текст Telegram не правит — удаляем
+    и шлём rich следом.
     """
+    if png is not None:
+        try:
+            await message.edit_media(_photo(png), reply_markup=markup)
+            return
+        except TelegramBadRequest as exc:
+            if "not modified" in str(exc).lower():
+                return
+            logger.warning("правка карточки-картинки не удалась: %s", exc)
+    if _is_photo(message):
+        with suppress(TelegramBadRequest):
+            await message.delete()
+        await _rich(message, html, markup)
+        return
     try:
         await message.edit_text(
             rich_message=InputRichMessage(html=html, skip_entity_detection=True),
@@ -3840,6 +3900,51 @@ async def _rich_edit(
             await message.answer(fallback_text, reply_markup=markup)  # «⏪ Вернуть» не теряется
             return
         await _rich(message, html, markup)
+
+
+def _is_photo(message: object) -> bool:
+    """Сообщение — фото (карточка-картинка FR-51). `isinstance` — у моков любой атрибут истинен."""
+    photo = getattr(message, "photo", None)
+    return isinstance(photo, list) and bool(photo)
+
+
+def _photo(png: bytes) -> InputMediaPhoto:
+    return InputMediaPhoto(media=BufferedInputFile(png, "screen.png"))
+
+
+async def _shot(
+    message: Message, user: User, make: Callable[[], Awaitable[bytes | None]],
+    markup: InlineKeyboardMarkup | None = None,
+) -> bool:
+    """FR-51: экран картинкой с клавиатурой под ней. False — флага нет, картинки у экрана нет или
+    не вышло: вызывающий шлёт прежний rich (W-INV-2), ошибка — только в лог."""
+    bot = message.bot
+    if bot is None or not shots.enabled(user):
+        return False
+    try:
+        png = await make()
+        if png is None:
+            return False
+        await bot.send_photo(message.chat.id, BufferedInputFile(png, "screen.png"),
+                             reply_markup=markup)
+    except Exception as exc:  # noqa: BLE001 — картинка не должна оставить без экрана
+        logger.warning("shot: картинка не ушла (%s) — фолбэк на rich", exc)
+        return False
+    return True
+
+
+async def _card_png(
+    message: Message | None, user: User, assistant: Assistant, meal: Meal
+) -> bytes | None:
+    """Картинка карточки записи для правки на месте (FR-51). Текстовую карточку не трогаем —
+    правим её текстом; `message` нет (правка по id) — рисуем, если включено. Сбой — None."""
+    if (message is not None and not _is_photo(message)) or not shots.enabled(user):
+        return None
+    try:
+        return await shots.meal(assistant, user, meal)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("shot: карточка не нарисовалась (%s)", exc)
+        return None
 
 
 async def _latest_weight(assistant: Assistant, user: User) -> float | None:
@@ -3859,8 +3964,14 @@ async def _send_meal_card(
         and await widgets_meal.show(message.bot, message.chat.id, app_user, assistant, result)
     ):
         return
-    ctx = await gather(assistant, app_user)
     sess = await _session(app_user, assistant, result.meal.id)
+    if await _shot(  # FR-51: карточка картинкой, кнопки — те же, что у rich
+        message, app_user,
+        lambda: shots.meal(assistant, app_user, result.meal, left=result.remaining),
+        meal_actions_keyboard(result.meal, None, sess),
+    ):
+        return
+    ctx = await gather(assistant, app_user)
     await _rich(
         message, screens.meal_card(ctx, result, session=sess),
         meal_actions_keyboard(result.meal, None, sess),

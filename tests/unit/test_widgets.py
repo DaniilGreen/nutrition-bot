@@ -1027,6 +1027,7 @@ async def test_вес_хендлеры_виджет_или_png(monkeypatch: pyte
     monkeypatch.setattr(handlers, "_rich", fake_rich)
     monkeypatch.setattr(handlers.screens, "weight", lambda c: "RICH")
     monkeypatch.setattr(handlers.widgets_live, "enabled", lambda u, s=None: True)
+    monkeypatch.setattr(handlers.shots, "enabled", lambda u: False)  # картинка — test_shots (FR-51)
     sent: list[bool] = [True]
     async def show(*a: object) -> bool:  # D-75: подписи нет — и параметра нет
         return sent[0]

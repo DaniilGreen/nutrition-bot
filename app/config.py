@@ -87,6 +87,8 @@ class Settings(BaseSettings):
     # FR-49, D-51: кому слать HTML-виджеты вместо rich-экранов. `owner` — роль владельца,
     # telegram id через запятую, `all`; можно смешивать: `owner,357309245`. Пусто — никому.
     widgets_users: str = "owner"
+    # FR-51, D-98: кому слать экраны картинкой, когда виджет не ушёл. Та же грамматика, что выше.
+    shots_users: str = "owner"
 
     log_level: str = "INFO"
     db_echo: bool = False
