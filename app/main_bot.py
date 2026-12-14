@@ -7,6 +7,7 @@ from contextlib import suppress
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 
@@ -18,6 +19,17 @@ from app.config import get_settings
 from app.container import Container, check_provider
 from app.infrastructure.products.seed import seed_curated
 from app.logging import setup_logging
+
+
+def telegram_session() -> AiohttpSession:
+    """Соединение с api.telegram.org держим 10 мин, а не 15 с (умолчание aiohttp). Малинка во
+    Вьетнаме, Bot API в Амстердаме: новое соединение — ~1 с на TCP+TLS, фото 128 КБ по тёплому —
+    0,3 с (замер 14.12.2026). Telegram держит простой ≥ 2 мин; закроет раньше — aiohttp увидит
+    закрытие и подключится заново. ponytail: приватный `_connector_init` — параметра keepalive
+    у aiogram нет; сменится внутренность aiogram — упадёт `test_telegram_session`."""
+    session = AiohttpSession()
+    session._connector_init["keepalive_timeout"] = 600
+    return session
 
 
 async def main() -> None:
@@ -38,6 +50,7 @@ async def main() -> None:
         raise SystemExit(1) from None
     bot = Bot(
         token=settings.bot_token,
+        session=telegram_session(),
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dp = Dispatcher(storage=MemoryStorage())

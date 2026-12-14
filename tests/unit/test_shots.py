@@ -173,3 +173,18 @@ async def test_день_листается_той_же_картинкой(monkey
     call = msg.edit_media.call_args
     assert call.args[0].media.data == b"PNG" and call.kwargs["reply_markup"] == "KB"
     assert not msg.edit_text.called
+
+
+async def test_telegram_session() -> None:
+    """Соединение с Telegram живёт 10 мин, а не 15 с: новое из Вьетнама — ~1 с сверху к фото.
+    Падает — aiogram сменил внутренности `AiohttpSession`, переделать `telegram_session`."""
+    from aiohttp import TCPConnector
+
+    from app.main_bot import telegram_session
+
+    session = telegram_session()
+    conn = TCPConnector(**session._connector_init)
+    try:
+        assert conn._keepalive_timeout == 600
+    finally:
+        await conn.close()
