@@ -12,6 +12,13 @@ services:
 
   bot:
     image: *image
+    # До Bot API (Амстердам) из Вьетнама ~300 мс и ~10 % потерь: cubic на каждую потерю режет
+    # окно вдвое, BBR — нет; без slow start после простоя окно не сбрасывается между
+    # сообщениями. Фото по тёплому соединению: худший случай 1,0 → 0,35 с (замер 14.12.2026).
+    # Модуль ядра грузит хост: /etc/modules-load.d/bbr.conf (без него контейнер не стартует).
+    sysctls:
+      net.ipv4.tcp_congestion_control: bbr
+      net.ipv4.tcp_slow_start_after_idle: 0
 
   api:
     image: *image
