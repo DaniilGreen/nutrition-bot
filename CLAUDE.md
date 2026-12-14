@@ -79,6 +79,10 @@ arm64 → `up -d` → проверка (бот на образе коммита 
 - Бэкапы: crontab `daniil_green`, 04:17, 14 дней в `~/backups/burnfat`.
 - Ждём возврата виджетов (D-92): `scripts/widget-watch.sh` из crontab `daniil_green` раз в день.
   Вернули — одно сообщение владельцу, флаг `~/.widget-watch.done`; после этого строку cron можно удалить.
+  **`WIDGETS_USERS` в `.env` малинки очищен 14.12.2026** (владелец): каждая попытка виджета —
+  лишний запрос с отказом перед картинкой FR-51. Вернули виджеты — поставить обратно
+  `WIDGETS_USERS=owner,357309245` и пересоздать: `IMAGE_TAG=$(git rev-parse HEAD) docker compose
+  up -d --no-build --force-recreate bot api` (без `IMAGE_TAG` compose ищет `burnfat:local`).
 - VPS `89.124.97.90`: burnfat там остановлен, база `/opt/burnfat` лежит запасной копией. Caddy соседа
   (`finance_bot-web-1`) больше нас не обслуживает. `docker image prune -a` и `iptables -F` там не гонять.
 
