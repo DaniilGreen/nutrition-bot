@@ -8,6 +8,7 @@ UX: постоянное reply-меню, командное меню, «печа
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import logging
@@ -3922,6 +3923,14 @@ def _photo(png: bytes) -> InputMediaPhoto:
     return InputMediaPhoto(media=BufferedInputFile(png, "screen.png"))
 
 
+_BG: set[asyncio.Task[None]] = set()  # держим ссылки на фоновые задачи, иначе их соберёт GC
+
+
+async def _upload_action(bot: Bot, chat_id: int) -> None:
+    with suppress(Exception):
+        await bot.send_chat_action(chat_id, "upload_photo")
+
+
 async def _shot(
     message: Message, user: User, make: Callable[[], Awaitable[bytes | None]],
     markup: InlineKeyboardMarkup | None = None,
@@ -3931,6 +3940,11 @@ async def _shot(
     bot = message.bot
     if bot is None or not shots.enabled(user):
         return False
+    # «отправляет фото…» сразу: до Telegram с малинки 0,3–1 с на запрос, загрузка фото 1–7 с
+    # (замер 14.12.2026). Фоном — сам статус не задерживает картинку.
+    task = asyncio.create_task(_upload_action(bot, message.chat.id))
+    _BG.add(task)
+    task.add_done_callback(_BG.discard)
     try:
         png = await make()
         if png is None:
