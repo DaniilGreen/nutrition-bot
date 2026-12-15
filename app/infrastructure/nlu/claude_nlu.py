@@ -61,9 +61,21 @@ class ClaudeNlu(OpenAiNlu):
         self, text: str, known_keys: Sequence[str], temperature: float
     ) -> ParsedMessage:
         # `temperature` из общего цикла сэмплов не используется: у Claude её нет (D-41).
-        resp = await self._client.messages.create(
+        resp = await self._create(text, known_keys, MAX_TOKENS)
+        await self._meter_usage(resp, self._meter)  # до разбора: отказ и сломанный JSON оплачены
+        parsed = read_json(resp, NluResult)
+        if parsed is None:
+            return ParsedMessage(intent=Intent.UNKNOWN, confidence=0.0)
+        return _to_dto(parsed)
+
+    async def warm(self, known_keys: Sequence[str], meter: object) -> None:
+        """Продлить часовой кэш префикса (D-99): тот же запрос, ответ в один токен не читаем."""
+        await self._meter_usage(await self._create("", known_keys, 1), meter)
+
+    async def _create(self, text: str, known_keys: Sequence[str], max_tokens: int) -> Any:
+        return await self._client.messages.create(
             model=self._model,
-            max_tokens=MAX_TOKENS,
+            max_tokens=max_tokens,
             system=[cached_text(SYSTEM_PROMPT)],
             messages=[{
                 "role": "user",
@@ -77,17 +89,12 @@ class ClaudeNlu(OpenAiNlu):
             timeout=self._timeout,
             **self._params,
         )
-        await self._meter_usage(resp)  # до разбора: отказ и сломанный JSON тоже оплачены
-        parsed = read_json(resp, NluResult)
-        if parsed is None:
-            return ParsedMessage(intent=Intent.UNKNOWN, confidence=0.0)
-        return _to_dto(parsed)
 
-    async def _meter_usage(self, completion: object) -> None:
-        if self._meter is None:
+    async def _meter_usage(self, completion: object, meter: Any) -> None:
+        if meter is None:
             return
         try:
-            await self._meter.note(
+            await meter.note(
                 model=billed_model(self._model, completion.usage), **meter_fields(completion.usage)
             )
         except Exception:  # noqa: BLE001 — недосчитать цент дешевле, чем потерять запись

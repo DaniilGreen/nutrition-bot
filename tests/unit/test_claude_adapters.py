@@ -220,6 +220,41 @@ async def test_отказ_и_обрезка_это_не_понял_а_расхо
     assert len(client.requests) == 1 and len(meter.notes) == 1
 
 
+async def test_прогрев_тот_же_префикс_и_свой_учёт():
+    """AC-310: прогрев читает ровно тот кэш, что и разбор; иначе он платит и не греет."""
+    own, warm = Meter(), Meter()
+    client = Client(_msg(_meal_json()))
+    nlu = ClaudeNlu(client, "claude-sonnet-5-5", sample_k=1, meter=own)
+    await nlu.parse("200 г курицы", ["rice_boiled"])
+    await nlu.warm(["rice_boiled"], warm)
+    real, ping = client.requests
+    assert ping["max_tokens"] == 1
+    assert {k: v for k, v in real.items() if k not in ("max_tokens", "messages")} == {
+        k: v for k, v in ping.items() if k not in ("max_tokens", "messages")}
+    assert real["messages"][0]["content"][0] == ping["messages"][0]["content"][0]
+    assert len(own.notes) == 1 and len(warm.notes) == 1
+
+
+def test_прогрев_только_в_окне():
+    """AC-310."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.infrastructure.nlu.warm import due
+
+    now = datetime(2026, 12, 15, 12, tzinfo=UTC)
+
+    def ago(**kw):
+        return now - timedelta(**kw)
+
+    assert not due(None, None, now)
+    assert not due(ago(minutes=49), None, now)
+    assert due(ago(minutes=50), None, now)
+    assert not due(ago(minutes=60), None, now)               # остыл — запишет сообщение
+    assert due(ago(hours=9), ago(minutes=51), now)           # ночь: держимся на прогревах
+    assert not due(ago(hours=9), ago(minutes=5), now)
+    assert not due(ago(hours=34), ago(minutes=51), now)      # давно не пишут
+
+
 # --- учёт (AC-257) -----------------------------------------------------------------------
 
 

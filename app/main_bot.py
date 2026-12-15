@@ -17,6 +17,7 @@ from app.bot.middlewares import ServicesMiddleware, WidgetQueryMiddleware
 from app.bot.reminders import run_reminder_loop
 from app.config import get_settings
 from app.container import Container, check_provider
+from app.infrastructure.nlu.warm import run_warm_loop
 from app.infrastructure.products.seed import seed_curated
 from app.logging import setup_logging
 
@@ -66,13 +67,17 @@ async def main() -> None:
     await setup_miniapp_button(bot, settings.miniapp_url)
     await seed_curated(container.db.session_factory)
 
-    reminder_task: asyncio.Task[None] | None = None
+    tasks: list[asyncio.Task[None]] = []
+    if hasattr(container.nlu, "warm"):  # кэш с TTL есть только у Claude (D-99)
+        tasks.append(asyncio.create_task(
+            run_warm_loop(container.nlu, container.db.session_factory)
+        ))
     if settings.reminder_enabled:
-        reminder_task = asyncio.create_task(
+        tasks.append(asyncio.create_task(
             run_reminder_loop(
                 bot, container, hour=settings.reminder_hour, minute=settings.reminder_minute
             )
-        )
+        ))
 
     try:
         # allowed_updates явно: по умолчанию aiogram просит только типы своих хендлеров, и
@@ -81,10 +86,10 @@ async def main() -> None:
             bot, allowed_updates=[*dp.resolve_used_update_types(), "widget_query"]
         )
     finally:
-        if reminder_task is not None:
-            reminder_task.cancel()
+        for task in tasks:
+            task.cancel()
             with suppress(asyncio.CancelledError):
-                await reminder_task
+                await task
         await container.db.dispose()
         await bot.session.close()
 
