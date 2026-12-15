@@ -87,8 +87,6 @@ arm64 → `up -d` → проверка (бот на образе коммита 
   лишний запрос с отказом перед картинкой FR-51. Вернули виджеты — поставить обратно
   `WIDGETS_USERS=owner,357309245` и пересоздать: `IMAGE_TAG=$(git rev-parse HEAD) docker compose
   up -d --no-build --force-recreate bot api` (без `IMAGE_TAG` compose ищет `burnfat:local`).
-- VPS `89.124.97.90`: burnfat там остановлен, база `/opt/burnfat` лежит запасной копией. Caddy соседа
-  (`finance_bot-web-1`) больше нас не обслуживает. `docker image prune -a` и `iptables -F` там не гонять.
 
 ## 5. Коммиты (этот репо)
 
