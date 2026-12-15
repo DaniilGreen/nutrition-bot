@@ -80,7 +80,12 @@ arm64 → `up -d` → проверка (бот на образе коммита 
   в `docker-compose.pi.yml` включены BBR и `tcp_slow_start_after_idle=0`. Модуль `tcp_bbr`
   грузит хост: `/etc/modules-load.d/bbr.conf` — нет файла, бот не стартует после перезагрузки.
 - `.env` живёт ТОЛЬКО на малинке (chmod 600), в git его нет.
-- Бэкапы: crontab `daniil_green`, 04:17, 14 дней в `~/backups/burnfat`.
+- Бэкапы: crontab `daniil_green`, 04:17, 14 дней в `~/backups/burnfat`. Не сделался — алерт сам.
+- Наблюдение: Uptime Kuma на малинке (`:3001`), алерты в Telegram (`@MalinkaPi5_bot`). Аппка —
+  `/health` по HTTPS раз в 2 минуты. Бот — пуш-монитор «burnfat (бот)»: `~/.local/bin/kuma-heartbeat`
+  раз в минуту шлёт сигнал, пока у контейнера открыто соединение с Telegram; тишина ~4,5 минуты →
+  алерт. `Conflict` (второй бот на том же токене) он не видит. Имя контейнера `burnfat-bot-1`
+  зашито в скрипте: сменил — поправь.
 - Ждём возврата виджетов (D-92): `scripts/widget-watch.sh` из crontab `daniil_green` раз в день.
   Вернули — одно сообщение владельцу, флаг `~/.widget-watch.done`; после этого строку cron можно удалить.
   **`WIDGETS_USERS` в `.env` малинки очищен 14.12.2026** (владелец): каждая попытка виджета —
