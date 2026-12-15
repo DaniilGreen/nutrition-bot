@@ -19,6 +19,10 @@ services:
     sysctls:
       net.ipv4.tcp_congestion_control: bbr
       net.ipv4.tcp_slow_start_after_idle: 0
+    # json-file стирается при каждом деплое вместе с контейнером; journald — нет. Прошлые логи:
+    # journalctl CONTAINER_NAME=burnfat-bot-1 --since …; `docker compose logs` работает как раньше.
+    logging:
+      driver: journald
 
   api:
     image: *image

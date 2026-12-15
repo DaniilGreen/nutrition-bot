@@ -188,3 +188,31 @@ async def test_telegram_session() -> None:
         assert conn._keepalive_timeout == 600
     finally:
         await conn.close()
+
+
+async def test_повтор_при_быстром_сбое_сети(monkeypatch) -> None:
+    """AC-311: обрыв и 502 — один повтор; таймаут (мог уйти), 400 и getUpdates — без повтора."""
+    from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramServerError
+    from aiogram.methods import GetMe, GetUpdates
+
+    from app import main_bot
+
+    monkeypatch.setattr(main_bot.asyncio, "sleep", AsyncMock())
+    assert main_bot.retry_once in list(main_bot.telegram_session().middleware)
+
+    async def calls(method, exc, cause=None) -> int:
+        exc.__cause__ = cause
+        req = AsyncMock(side_effect=[exc, "ok"])
+        try:
+            assert await main_bot.retry_once(req, None, method) == "ok"
+        except type(exc):
+            pass
+        return req.await_count
+
+    me = GetMe()
+    assert await calls(me, TelegramNetworkError(me, "ServerDisconnectedError")) == 2
+    assert await calls(me, TelegramServerError(me, "Bad Gateway")) == 2
+    assert await calls(me, TelegramNetworkError(me, "timeout"), TimeoutError()) == 1
+    assert await calls(me, TelegramBadRequest(me, "no text")) == 1
+    up = GetUpdates()
+    assert await calls(up, TelegramNetworkError(up, "ServerDisconnectedError")) == 1

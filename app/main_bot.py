@@ -4,12 +4,15 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import suppress
+from typing import Any
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramNetworkError, TelegramServerError
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.methods import GetUpdates
 
 from app.bot.handlers import router
 from app.bot.menu import setup_bot_commands, setup_miniapp_button
@@ -22,6 +25,19 @@ from app.infrastructure.products.seed import seed_curated
 from app.logging import setup_logging
 
 
+async def retry_once(make_request: Any, bot: Bot, method: Any) -> Any:
+    """Один повтор при быстром сбое сети (NFR-4, AC-311): обрыв, DNS, 5xx. Таймаут не повторяем —
+    сообщение могло уйти, будет дубль; у `getUpdates` свои повторы в aiogram."""
+    try:
+        return await make_request(bot, method)
+    except (TelegramNetworkError, TelegramServerError) as exc:
+        if isinstance(method, GetUpdates) or isinstance(exc.__cause__, TimeoutError):
+            raise
+        logging.getLogger(__name__).warning("Telegram: %s — повторяю", exc)
+        await asyncio.sleep(1)
+        return await make_request(bot, method)
+
+
 def telegram_session() -> AiohttpSession:
     """Соединение с api.telegram.org держим 10 мин, а не 15 с (умолчание aiohttp). Малинка во
     Вьетнаме, Bot API в Амстердаме: новое соединение — ~1 с на TCP+TLS, фото 128 КБ по тёплому —
@@ -30,6 +46,7 @@ def telegram_session() -> AiohttpSession:
     у aiogram нет; сменится внутренность aiogram — упадёт `test_telegram_session`."""
     session = AiohttpSession()
     session._connector_init["keepalive_timeout"] = 600
+    session.middleware(retry_once)
     return session
 
 
