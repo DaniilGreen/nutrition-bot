@@ -12,7 +12,7 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramNetworkError, TelegramServerError
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.methods import GetUpdates
+from aiogram.methods import AnswerCallbackQuery, GetUpdates
 
 from app.bot.handlers import router
 from app.bot.menu import setup_bot_commands, setup_miniapp_button
@@ -23,6 +23,41 @@ from app.container import Container, check_provider
 from app.infrastructure.nlu.warm import run_warm_loop
 from app.infrastructure.products.seed import seed_curated
 from app.logging import setup_logging
+
+_BG: set[asyncio.Task[None]] = set()  # держим ссылки на фоновые задачи, иначе их соберёт GC
+
+
+async def ack_in_background(make_request: Any, bot: Bot, method: Any) -> Any:
+    """Ответ на тап уходит фоном (NFR-2, D-102): хендлер не ждёт ~0,3 с, пока погаснет кружок.
+    Сбой («query is too old») — в лог: записи он не отменяет и ошибкой человеку не нужен."""
+    if not isinstance(method, AnswerCallbackQuery):
+        return await make_request(bot, method)
+
+    async def send() -> None:
+        try:
+            await make_request(bot, method)
+        except Exception as exc:  # noqa: BLE001 — кружок погаснет сам
+            logging.getLogger(__name__).warning("ответ на тап не ушёл: %s", exc)
+
+    task = asyncio.create_task(send())
+    _BG.add(task)
+    task.add_done_callback(_BG.discard)
+    return True
+
+
+WARM_CONNECTIONS = 3  # одновременно на тап: ответ, «отправляет фото…» или удаление, карточка
+
+
+async def keep_connections(bot: Bot) -> None:
+    """Раз в минуту — три параллельных пустых запроса: столько соединений всегда открыто (D-102).
+    В простое оставалось одно, его занимает приём апдейтов, и каждый тап открывал новое: фото
+    92 КБ — 1,7 с вместо 0,4–0,9 (замер 16.12.2026)."""
+    while True:
+        await asyncio.gather(
+            *(bot.get_me(request_timeout=15) for _ in range(WARM_CONNECTIONS)),
+            return_exceptions=True,
+        )
+        await asyncio.sleep(60)
 
 
 async def retry_once(make_request: Any, bot: Bot, method: Any) -> Any:
@@ -46,6 +81,7 @@ def telegram_session() -> AiohttpSession:
     у aiogram нет; сменится внутренность aiogram — упадёт `test_telegram_session`."""
     session = AiohttpSession()
     session._connector_init["keepalive_timeout"] = 600
+    session.middleware(ack_in_background)  # снаружи: повтор — внутри фоновой задачи
     session.middleware(retry_once)
     return session
 
@@ -84,7 +120,7 @@ async def main() -> None:
     await setup_miniapp_button(bot, settings.miniapp_url)
     await seed_curated(container.db.session_factory)
 
-    tasks: list[asyncio.Task[None]] = []
+    tasks: list[asyncio.Task[None]] = [asyncio.create_task(keep_connections(bot))]
     if hasattr(container.nlu, "warm"):  # кэш с TTL есть только у Claude (D-99)
         tasks.append(asyncio.create_task(
             run_warm_loop(container.nlu, container.db.session_factory)

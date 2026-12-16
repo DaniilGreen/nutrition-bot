@@ -165,3 +165,48 @@ def test_every_slow_callback_answers_telegram_first() -> None:
             offenders.append(fn.name)
 
     assert not offenders, f"коллбэк уходит в LLM, не ответив Telegram: {offenders}"
+
+
+# Правки и сообщения Telegram: каждая — от 0,3 с сети, а кружок на кнопке всё это время крутится.
+_NET = {
+    "edit_reply_markup", "edit_text", "edit_media", "delete", "_rich", "_rich_edit", "_safe_edit",
+    "_swap_keyboard", "_redraw_day", "_redraw_picker", "_redraw_card", "_send_meal_card",
+    "_send_goal_card", "_start_profile", "_render_after_continue",
+}
+
+
+def test_every_callback_answers_before_editing() -> None:
+    """AC-315: в основном потоке и в каждой ветке ответ на тап стоит раньше правок карточки."""
+    tree = ast.parse(Path(handlers.__file__).read_text(encoding="utf-8"))
+
+    def first(block: list[ast.stmt], answered: bool, fn: str, bad: list[str]) -> bool:
+        for stmt in block:
+            inner = [getattr(stmt, f) for f in ("body", "orelse", "finalbody") if
+                     getattr(stmt, f, None)] + [h.body for h in getattr(stmt, "handlers", [])]
+            if isinstance(stmt, ast.AsyncFunctionDef):
+                continue
+            if inner:
+                done = [first(b, answered, fn, bad) for b in inner]
+                answered = answered or (isinstance(stmt, ast.With | ast.Try) and done[0])
+                continue
+            for node in ast.walk(stmt):
+                if not isinstance(node, ast.Call):
+                    continue
+                f = node.func
+                name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+                recv = ast.unparse(f.value) if isinstance(f, ast.Attribute) else ""
+                if name == "answer" and recv == "callback" or name == "_write_once":
+                    answered = True
+                elif not answered and (
+                    name in _NET or (name == "answer" and recv == "callback.message")
+                ):
+                    bad.append(f"{fn}:{node.lineno}")
+        return answered
+
+    bad: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AsyncFunctionDef) and any(
+            "callback_query" in ast.dump(d) for d in node.decorator_list
+        ):
+            first(node.body, False, node.name, bad)
+    assert not bad, f"правка раньше ответа на тап: {bad}"

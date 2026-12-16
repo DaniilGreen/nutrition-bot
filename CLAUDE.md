@@ -76,7 +76,8 @@ arm64 → `up -d` → проверка (бот на образе коммита 
 
 - БД: `ssh daniil_green@malinka 'cd /opt/stacks/burnfat && docker compose exec db psql -U burnfat burnfat'`.
 - Сеть бота (14.12.2026): малинка во Вьетнаме, Bot API в Амстердаме — ~300 мс и ~10 % потерь.
-  Поэтому соединение с Telegram живёт 10 мин (`telegram_session` в `app/main_bot.py`), а боту
+  Поэтому соединение с Telegram живёт 10 мин (`telegram_session` в `app/main_bot.py`),
+  три соединения всегда открыты (`keep_connections`, D-102), а боту
   в `docker-compose.pi.yml` включены BBR и `tcp_slow_start_after_idle=0`. Модуль `tcp_bbr`
   грузит хост: `/etc/modules-load.d/bbr.conf` — нет файла, бот не стартует после перезагрузки.
 - `.env` живёт ТОЛЬКО на малинке (chmod 600), в git его нет.

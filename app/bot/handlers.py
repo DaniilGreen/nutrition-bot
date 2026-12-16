@@ -285,6 +285,7 @@ async def on_start(message: Message, app_user: User, users: UserRepo, state: FSM
 async def on_onboard_setup(
     callback: CallbackQuery, app_user: User, users: UserRepo, state: FSMContext
 ) -> None:
+    await callback.answer()
     if app_user.id is not None:
         await users.set_onboarded(
             app_user.id
@@ -294,13 +295,13 @@ async def on_onboard_setup(
             await callback.message.edit_reply_markup(reply_markup=None)  # убрать кнопки интро
         await _start_profile(callback.message, state)
         await state.update_data(onboarding=True)  # по завершении покажем «запиши первый приём»
-    await callback.answer()
 
 
 @router.callback_query(F.data == f"{ONBOARD_PREFIX}:skip")
 async def on_onboard_skip(
     callback: CallbackQuery, app_user: User, users: UserRepo, state: FSMContext
 ) -> None:
+    await callback.answer()
     await state.clear()
     if app_user.id is not None:
         await users.set_onboarded(app_user.id)
@@ -312,12 +313,12 @@ async def on_onboard_skip(
             "Запиши, что съел, например «куриная грудка 250 г». Полная инструкция — /help",
             reply_markup=main_menu_keyboard(),
         )
-    await callback.answer()
 
 
 @router.callback_query(F.data == WIZ_CANCEL)
 async def on_wizard_cancel(callback: CallbackQuery, state: FSMContext) -> None:
     """«✖️ Отмена» в любом визарде (профиль/вариант) — сброс FSM без записи (FR-17)."""
+    await callback.answer()
     await state.clear()
     if isinstance(callback.message, Message):
         with suppress(Exception):
@@ -328,7 +329,6 @@ async def on_wizard_cancel(callback: CallbackQuery, state: FSMContext) -> None:
         await callback.message.answer(
             "Ок, отменил. Меню — снизу 👇", reply_markup=main_menu_keyboard()
         )
-    await callback.answer()
 
 
 @router.message(Command("help"))
@@ -961,6 +961,7 @@ async def on_dish_save(
         ask = f"✏️ Как переименовать набор «{escape(meal.template_name, quote=False)}»? {_ASK_TAIL}"
     else:
         ask = f"📌 Как назвать набор? {_ASK_TAIL}"
+    await callback.answer()
     await _drop_dish_question(callback.message.bot, callback.message.chat.id, state)
     prompt = await callback.message.answer(ask, reply_markup=_dish_kb(meal_id, "x", "✖️ Отмена"))
     await state.set_state(MealStates.awaiting_dish_name)
@@ -968,7 +969,6 @@ async def on_dish_save(
         dish_meal_id=meal_id, dish_session=sess.meal_ids if sess else None,
         dish_prompt=prompt.message_id, dish_card=callback.message.message_id,
     )
-    await callback.answer()
 
 
 async def _dish_cancel(callback: CallbackQuery, state: FSMContext) -> None:
@@ -977,8 +977,8 @@ async def _dish_cancel(callback: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     if (await state.get_state() == MealStates.awaiting_dish_name.state
             and data.get("dish_prompt") == callback.message.message_id):
-        await _drop_dish_question(callback.message.bot, callback.message.chat.id, state)
         await callback.answer("Отменил.")
+        await _drop_dish_question(callback.message.bot, callback.message.chat.id, state)
         return
     await callback.answer("Уже не жду имя.")
     with suppress(TelegramBadRequest):
@@ -2485,6 +2485,7 @@ async def on_meal_undo(
     await session.commit()
     what, kcal = _names(snapshot), round(snapshot.totals.kcal)
     token = _remember(app_user, snapshot, None, what)
+    await callback.answer(f"🗑 Отменил запись ({kcal} ккал)")
     if in_picker:
         await _redraw_picker(
             callback.message, app_user, assistant, f"🗑 Отменил: {escape(what)} · {kcal} ккал",
@@ -2496,7 +2497,6 @@ async def on_meal_undo(
             InlineKeyboardMarkup(inline_keyboard=[[restore_button(token, "c", what)]]),
             fallback_text=f"🗑 Отменил запись: {escape(what)} · {kcal} ккал",
         )
-    await callback.answer(f"🗑 Отменил запись ({kcal} ккал)")
 
 
 @router.callback_query(F.data.startswith("item_del:"))
@@ -2518,6 +2518,7 @@ async def on_item_del(
         await _redraw_card(callback.message, app_user, assistant, meal_id)
         return
     result, item, token = removed
+    await callback.answer("🗑 Убрал позицию")
     back = restore_button(token, "c", item.name_snapshot)
     if result is None:
         await _rich_edit(
@@ -2537,7 +2538,6 @@ async def on_item_del(
                 f"запись теперь {round(result.meal.totals.kcal)} ккал"
             ),
         )
-    await callback.answer("🗑 Убрал позицию")
 
 
 @router.callback_query(F.data.startswith("undo_item:"))
@@ -2898,8 +2898,8 @@ async def _weight_question_tap(
         return
     if op == "x":
         await state.clear()
-        await _say_prompt(message.bot, message.chat.id, message.message_id, _dropped(data))
         await callback.answer("Ок, отменил")
+        await _say_prompt(message.bot, message.chat.id, message.message_id, _dropped(data))
         return
     split = _split_base(op[1:])
     if split is None:
@@ -2978,16 +2978,16 @@ async def on_item_weight(
         await callback.answer(_GONE_CARD)
         return
     if tail == ["back"]:
+        await callback.answer()
         await _swap_keyboard(card, meal_actions_keyboard(
             meal, _live_restore(app_user, meal_id, "c", meal),
             await _session(app_user, assistant, meal.id),
         ))
-        await callback.answer()
         return
     items = weighable(meal)
     if item_id is None and len(items) > 1:
-        await _swap_keyboard(card, item_pick_keyboard(meal))
         await callback.answer()
+        await _swap_keyboard(card, item_pick_keyboard(meal))
         return
     if item_id is None:
         item = items[0] if items else None
@@ -2999,8 +2999,8 @@ async def on_item_weight(
         return
     item_id, name = item.id, item.name_snapshot
     if op is None:
-        await _swap_keyboard(card, item_weight_keyboard(meal, item))
         await callback.answer(f"✏️ {name[:60]} · сейчас {_g(item.grams)} г")
+        await _swap_keyboard(card, item_weight_keyboard(meal, item))
         return
     if op == "own":
         await _ask_grams(callback, app_user, assistant, session, state, meal, item)
@@ -3060,6 +3060,7 @@ async def _ask_grams(
     meal_id, item_id = meal.id, item.id
 
     async def ask() -> Message | None:
+        await callback.answer()  # гасим спиннер сразу
         await _drop_weight_question(card.bot, card.chat.id, state)  # вопрос другой карточки
         await state.set_state(MealStates.awaiting_item_grams)
         await _swap_keyboard(card, meal_actions_keyboard(
@@ -3077,12 +3078,10 @@ async def _ask_grams(
         )
         return prompt
 
-    asked = await _write_once(
+    await _write_once(
         callback, session, app_user.id, ask,
         busy="Уже спрашиваю…", done="Уже спросил — жду число.",
     )
-    if asked is not False:
-        await callback.answer()
 
 
 # --- «Поправить словами» ответом на карточку (FR-44, D-MA-26) ------------------------
@@ -3382,8 +3381,8 @@ async def on_fix_pick(
         return
     if parts[2] == "x":
         await _forget_fix(state)
-        await _say_prompt(message.bot, message.chat.id, message.message_id, "✏️ Ок, не правлю.")
         await callback.answer("Ок, отменил")
+        await _say_prompt(message.bot, message.chat.id, message.message_id, "✏️ Ок, не правлю.")
         return
     try:
         item_id = int(parts[2])
@@ -3431,6 +3430,7 @@ async def on_prod_fix(
     if product is None:
         await callback.answer("Продукт не найден.")
         return
+    await callback.answer()
     await state.set_state(MealStates.awaiting_density)
     await state.update_data(product_id=product_id)
     d = product.density
@@ -3442,7 +3442,6 @@ async def on_prod_fix(
         f"Напр.: <code>165 31 3.6 0</code>\nИли переименуй кнопкой ниже.",
         reply_markup=prod_edit_keyboard(product_id),
     )
-    await callback.answer()
 
 
 @router.callback_query(F.data.startswith(f"{PROD_RENAME_PREFIX}:"))
@@ -3456,8 +3455,8 @@ async def on_prod_rename(
     product_id = int((callback.data or "prod_rename:0").split(":", 1)[1])
     await state.set_state(MealStates.awaiting_rename)
     await state.update_data(product_id=product_id)
-    await callback.message.answer("✏️ Пришли новое название продукта.")
     await callback.answer()
+    await callback.message.answer("✏️ Пришли новое название продукта.")
 
 
 @router.callback_query(ProfileStates.sex, F.data.startswith("prof_sex:"))
@@ -3468,10 +3467,10 @@ async def on_profile_sex(callback: CallbackQuery, state: FSMContext) -> None:
     sex = (callback.data or "prof_sex:male").split(":", 1)[1]
     await state.update_data(sex=sex)
     await state.set_state(ProfileStates.body)
+    await callback.answer()
     await callback.message.answer(
         "Пришли через пробел: <b>вес рост возраст</b>\nНапр.: <code>86 180 30</code>"
     )
-    await callback.answer()
 
 
 @router.callback_query(ProfileStates.activity, F.data.startswith("prof_act:"))
@@ -3482,8 +3481,8 @@ async def on_profile_activity(callback: CallbackQuery, state: FSMContext) -> Non
     activity = (callback.data or "prof_act:medium").split(":", 1)[1]
     await state.update_data(activity=activity)
     await state.set_state(ProfileStates.goal)
-    await callback.message.answer("Какая цель?", reply_markup=goal_type_keyboard())
     await callback.answer()
+    await callback.message.answer("Какая цель?", reply_markup=goal_type_keyboard())
 
 
 @router.callback_query(ProfileStates.goal, F.data.startswith("prof_goal:"))
@@ -3497,6 +3496,7 @@ async def on_profile_goal(
     if not isinstance(callback.message, Message):
         await callback.answer()
         return
+    await callback.answer()
     target = (callback.data or "prof_goal:maintain").split(":", 1)[1]
     data = await state.get_data()
     await state.clear()
@@ -3507,7 +3507,6 @@ async def on_profile_goal(
         await callback.message.answer(
             "Профиль не достроился (бот перезапускался). Начни заново — ⚙️ Профиль."
         )
-        await callback.answer()
         return
     goal = goal_from_profile(
         sex=data["sex"],
@@ -3527,7 +3526,6 @@ async def on_profile_goal(
             "🎉 Всё готово! Запиши, что съел, — например «куриная грудка 250 г».\n"
             "📍 /timezone — чтобы «день» статистики шёл по твоему поясу. Инструкция — /help"
         )
-    await callback.answer()
 
 
 @router.callback_query(F.data.startswith(f"{DAY_NAV_PREFIX}:"))
@@ -3545,8 +3543,8 @@ async def on_day_nav(callback: CallbackQuery, app_user: User, assistant: Assista
     except (IndexError, ValueError):
         days_ago = 0
     repeat = parts[2:] == [DAY_REPEAT_MODE]
-    await _redraw_day(callback.message, app_user, assistant, days_ago, repeat)
     await callback.answer()
+    await _redraw_day(callback.message, app_user, assistant, days_ago, repeat)
 
 
 async def _redraw_day(
@@ -3644,8 +3642,8 @@ async def on_day_del(
         if undo is not None and undo.token == removed[2]:  # за await его могли вытеснить
             undo.day = day
     # Уже убрано (двойной тап, в аппке) — экран лечим живыми данными, «⏪ Вернуть» — из снимка.
-    await _redraw_day(callback.message, app_user, assistant, days_ago, repeat=False)
     await callback.answer("🗑 Убрал позицию" if removed else "Уже убрано.")
+    await _redraw_day(callback.message, app_user, assistant, days_ago, repeat=False)
 
 
 @router.callback_query(F.data.startswith(f"{GOAL_TARGET_PREFIX}:"))
@@ -3669,10 +3667,10 @@ async def on_goal_target(
         return
     goal = rebalance(current.daily_kcal, wkg, target)
     await users.set_goal(app_user.id, goal)
+    await callback.answer(f"🎯 {screens.TARGET_RU.get(target, target)}")
     await _rich_edit(
         callback.message, screens.goal_screen(goal, wkg), goal_target_keyboard(target)
     )
-    await callback.answer(f"🎯 {screens.TARGET_RU.get(target, target)}")
 
 
 @router.callback_query()  # замыкающий: ловит любую устаревшую кнопку (после рестарта/времени)
@@ -3893,9 +3891,7 @@ async def _rich_edit(
                 return
             logger.warning("правка карточки-картинки не удалась: %s", exc)
     if _is_photo(message):
-        with suppress(TelegramBadRequest):
-            await message.delete()
-        await _rich(message, html, markup)
+        await asyncio.gather(_drop(message), _rich(message, html, markup))
         return
     try:
         await message.edit_text(
@@ -3911,6 +3907,13 @@ async def _rich_edit(
             await message.answer(fallback_text, reply_markup=markup)  # «⏪ Вернуть» не теряется
             return
         await _rich(message, html, markup)
+
+
+async def _drop(message: Message) -> None:
+    """Удалить сообщение. Идёт одновременно с отправкой нового, поэтому сбой глушим любой:
+    лишнее сообщение в чате лучше, чем потерянная карточка."""
+    with suppress(Exception):
+        await message.delete()
 
 
 def _is_photo(message: object) -> bool:
@@ -4127,9 +4130,10 @@ async def _render_after_continue(
         return
     await state.clear()
     if isinstance(result, MealLogged | DailyStats | ItemRemoved | ItemAdjusted):
-        with suppress(TelegramBadRequest):
-            await message.delete()  # сообщение-вопрос убираем — rich не вклеить в него
-        await _reply_screen(message, result, app_user, assistant)
+        # Вопрос убираем (rich в него не вклеить) одновременно с карточкой, а не до неё (D-102).
+        await asyncio.gather(
+            _drop(message), _reply_screen(message, result, app_user, assistant)
+        )
     elif widget:
         with suppress(TelegramBadRequest):
             await message.delete()

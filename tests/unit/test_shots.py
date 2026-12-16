@@ -216,3 +216,60 @@ async def test_повтор_при_быстром_сбое_сети(monkeypatch)
     assert await calls(me, TelegramBadRequest(me, "no text")) == 1
     up = GetUpdates()
     assert await calls(up, TelegramNetworkError(up, "ServerDisconnectedError")) == 1
+
+
+async def test_ответ_на_тап_уходит_фоном(caplog) -> None:
+    """AC-315: хендлер не ждёт `answerCallbackQuery`, его сбой — в лог; остальные — как были."""
+    import asyncio
+
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import AnswerCallbackQuery, GetMe
+
+    from app import main_bot
+
+    assert list(main_bot.telegram_session().middleware)[0] is main_bot.ack_in_background
+    gate, sent = asyncio.Event(), []
+
+    async def req(bot, method):
+        await gate.wait()
+        sent.append(method)
+        raise TelegramBadRequest(method, "query is too old")
+
+    ack = AnswerCallbackQuery(callback_query_id="1")
+    assert await asyncio.wait_for(main_bot.ack_in_background(req, None, ack), 1) is True
+    assert sent == []  # сеть ещё не ответила, а хендлер уже пошёл дальше
+    gate.set()
+    await asyncio.gather(*main_bot._BG)
+    assert sent == [ack] and "query is too old" in caplog.text
+    with pytest.raises(TelegramBadRequest):
+        await main_bot.ack_in_background(req, None, GetMe())
+
+
+async def test_соединения_с_telegram_держатся_открытыми(monkeypatch) -> None:
+    """D-102: пустые запросы идут одновременно — иначе все прошли бы по одному соединению;
+    обрыв сети цикл не останавливает."""
+    import asyncio
+
+    from app import main_bot
+
+    busy, peak, rounds = 0, 0, 0
+
+    async def get_me(**_):
+        nonlocal busy, peak
+        busy += 1
+        peak = max(peak, busy)
+        await real_sleep(0)
+        busy -= 1
+        raise OSError("сети нет")
+
+    async def pause(_):
+        nonlocal rounds
+        rounds += 1
+        if rounds == 2:
+            raise asyncio.CancelledError
+
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(main_bot.asyncio, "sleep", pause)
+    with pytest.raises(asyncio.CancelledError):
+        await main_bot.keep_connections(SimpleNamespace(get_me=get_me))
+    assert peak == main_bot.WARM_CONNECTIONS and rounds == 2
