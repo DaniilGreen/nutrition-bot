@@ -33,6 +33,7 @@ from app.application.entities import (
 from app.application.ports import MealRepo, ProductRepo
 from app.application.results import MealSession
 from app.clock import Clock, utcnow
+from app.domain.duplicates import close_estimate, label_twin
 from app.domain.inedible import explain
 from app.domain.naming import (
     _NAME_THRESHOLD,
@@ -150,9 +151,11 @@ class MealService:
             # «Gold Standard Whey», и по записи уже не отличить верное совпадение от ошибочного
             # (баг #30). Мусор от STT каталожное имя не покрывает — его по-прежнему заменяем.
             user_is_specific = _coverage(product.display_name, parsed_item.name) >= 0.99
+            # Узнали по числам, а имя не сошлось (INV-4.5) — тоже остаётся имя человека.
             display_name = (
                 product.display_name
                 if product.source in ("curated", "manual", "recipe") and not user_is_specific
+                and _names_compatible(parsed_item.name, product.display_name)
                 else parsed_item.name
             )
             # INV-7.1: вычли несъедобное — скажи об этом. Человек назвал 400 г с костью,
@@ -474,13 +477,7 @@ class MealService:
         без создания продукта. Нужна разбору, чтобы решить, сэмплировать ли (INV-12): ключ
         мог совпасть, а продукт оказаться чужим — тогда будет новый продукт, и его плотности
         нужна медиана, а не одна оценка."""
-        key = _canonical_key(parsed_item.canonical_key, parsed_item.name)
-        existing = await self._products.get_by_key(key)
-        if existing is not None and _names_compatible(parsed_item.name, existing.display_name):
-            return True
-        if parsed_item.from_label:
-            return False
-        return best_product_match(parsed_item.name, await self._products.list_all()) is not None
+        return await self._known_product(parsed_item) is not None
 
     async def save_template(self, user: User, meal_id: int, name: str) -> Meal | None:
         """FR-39.2: дать записанному приёму имя блюда своей сборки.
@@ -916,32 +913,41 @@ class MealService:
             ))
         return out
 
-    async def _resolve_product(self, parsed_item: ParsedItem) -> Product:
+    async def _known_product(self, parsed_item: ParsedItem) -> Product | None:
+        """Продукт каталога, который и есть эта еда: сошлись два признака из трёх — имя, КБЖУ,
+        ключ модели (INV-4.5). Один признак не доказывает ничего."""
         key = _canonical_key(parsed_item.canonical_key, parsed_item.name)
         existing = await self._products.get_by_key(key)
         if existing is not None and _names_compatible(parsed_item.name, existing.display_name):
             return existing  # детерминизм + дедуп повторного скана (тот же ключ → тот же пин)
-        # имя не совпало с пином → чужой ключ (миндальное → macadamia_milk, баг #3): не берём
-        if not parsed_item.from_label:  # RAG-страховка — только для текста/голоса, не для этикетки
-            match = best_product_match(parsed_item.name, await self._products.list_all())
-            if match is not None:
-                return match
+        density = _density_of(parsed_item)
+        products = await self._products.list_all()
+        if parsed_item.from_label:  # поиск по одному имени — не для этикетки: её числа точнее
+            blank = _is_blank_density(density)
+            return None if blank else label_twin(parsed_item.name, density, products)
+        match = best_product_match(parsed_item.name, products)
+        if match is not None:
+            return match
+        # Имя ключ не подтвердило: либо он чужой (миндальное → macadamia_milk, баг #3), либо
+        # человек назвал ту же еду иначе. Рассудят числа.
+        if (
+            existing is not None
+            and not _is_blank_density(density)
+            and _qualifiers(parsed_item.name) == _qualifiers(existing.display_name)
+            and _same_unit(parsed_item.unit_weight_g, existing.unit_weight_g)
+            and close_estimate(density, existing.density)
+        ):
+            return existing
+        return None
 
-        unique_key = await self._free_key(key)
-        # gate INV-11: Атвотер-сверка ккал↔БЖУ + санитарные границы плотности.
-        # INV-14: алкоголь — ккал от этанола, НЕ сверяем Атвотером (иначе занизим в разы).
-        raw_density = Density(
-            kcal_per_100g=parsed_item.kcal_per_100g,
-            protein_per_100g=parsed_item.protein_per_100g,
-            fat_per_100g=parsed_item.fat_per_100g,
-            carb_per_100g=parsed_item.carb_per_100g,
+    async def _resolve_product(self, parsed_item: ParsedItem) -> Product:
+        known = await self._known_product(parsed_item)
+        if known is not None:
+            return known
+        unique_key = await self._free_key(
+            _canonical_key(parsed_item.canonical_key, parsed_item.name)
         )
-        # этикетка (FR-27) и алкоголь — плотность как есть, без Атвотер-реконсиляции
-        density = clamp_density(
-            raw_density
-            if (is_alcoholic(parsed_item.name) or parsed_item.from_label)
-            else reconcile_density(raw_density)
-        )
+        density = _density_of(parsed_item)
         if _is_blank_density(density):
             # Пустая оценка (после ретрая INV-9) — НЕ пиним в каталог (иначе мусор навсегда:
             # баг «пангасиус 0 ккал»). Что писать в саму запись — решает INV-11.3: вода/чёрный
@@ -1137,6 +1143,24 @@ def _canonical_key(llm_key: str, name: str) -> str:
 def _slug(name: str) -> str:
     slug = re.sub(r"[^\w]+", "_", name.strip().lower()).strip("_")
     return slug or "item"
+
+
+def _density_of(parsed_item: ParsedItem) -> Density:
+    """Плотность позиции, какой она ушла бы в каталог. Gate INV-11: Атвотер-сверка ккал↔БЖУ +
+    санитарные границы. Этикетка (FR-27) и алкоголь (INV-14: ккал от этанола) — без сверки."""
+    raw = Density(
+        kcal_per_100g=parsed_item.kcal_per_100g,
+        protein_per_100g=parsed_item.protein_per_100g,
+        fat_per_100g=parsed_item.fat_per_100g,
+        carb_per_100g=parsed_item.carb_per_100g,
+    )
+    trusted = parsed_item.from_label or is_alcoholic(parsed_item.name)
+    return clamp_density(raw if trusted else reconcile_density(raw))
+
+
+def _same_unit(a: float | None, b: float | None) -> bool:
+    """Вес штуки не спорит: чужой вес испортил бы «две бутылки», даже когда плотность та же."""
+    return not a or not b or abs(a - b) <= 0.1 * b
 
 
 def _is_blank_density(d: Density) -> bool:

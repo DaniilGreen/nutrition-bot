@@ -10,9 +10,19 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Protocol, TypeVar
 
-from app.domain.naming import _coverage, _names_compatible, _prefixes, _qualifiers_t
+from app.domain.naming import (
+    _coverage,
+    _names_compatible,
+    _prefixes,
+    _qualifiers_t,
+    _same_word,
+    _tokens,
+)
+from app.domain.value_objects import Density
 
 # Порог, при котором две записи считаются одной едой по симметричному покрытию имён.
 RAG_THRESHOLD = 0.72
@@ -98,6 +108,62 @@ def winner(members: list[Candidate]) -> Candidate:
     """Кто переживёт слияние: выверенное > ручное > оценка; при равенстве —
     чаще используемый, затем старший по id."""
     return max(members, key=lambda m: (SOURCE_RANK.get(m.source, 0), m.uses, -m.id))
+
+
+def _within(
+    a: Density, b: Density, *, kcal: tuple[float, float], grams: tuple[float, float]
+) -> bool:
+    """Все четыре числа `a` рядом с `b`. Допуск — (сколько единиц, какая доля), что больше."""
+    if abs(a.kcal_per_100g - b.kcal_per_100g) > max(kcal[0], kcal[1] * b.kcal_per_100g):
+        return False
+    return all(
+        abs(x - y) <= max(grams[0], grams[1] * y)
+        for x, y in (
+            (a.protein_per_100g, b.protein_per_100g),
+            (a.fat_per_100g, b.fat_per_100g),
+            (a.carb_per_100g, b.carb_per_100g),
+        )
+    )
+
+
+def close_estimate(fresh: Density, pinned: Density) -> bool:
+    """Свежая оценка модели подтверждает ключ, который не подтвердило имя (INV-4.5)."""
+    return _within(fresh, pinned, kcal=(3, 0.10), grams=(1, 0.10))
+
+
+class _Labelled(Protocol):
+    display_name: str
+    density: Density
+    source: str
+
+
+_L = TypeVar("_L", bound=_Labelled)
+
+
+def label_twin(name: str, density: Density, products: Iterable[_L]) -> _L | None:
+    """Уже записанный продукт с той же упаковки: числа те же и в именах есть общее слово
+    (INV-4.5). Число без имени не доказывает: у фасоли и нута таблицы совпали."""
+    best: tuple[int, float] | None = None
+    twin: _L | None = None
+    quals = set(_qualifiers_t(name))
+    for p in products:
+        if p.source not in ("label", "manual"):
+            continue  # оценку модели упаковка уточняет, а не переиспользует
+        if not _within(density, p.density, kcal=(1.5, 0.015), grams=(0.15, 0.03)):
+            continue
+        pinned_quals = set(_qualifiers_t(p.display_name))
+        if quals and pinned_quals and quals.isdisjoint(pinned_quals):
+            continue  # INV-4.3
+        pool = _tokens(p.display_name)
+        shared = sum(any(_same_word(t, w) for w in pool) for t in _tokens(name))
+        if not shared or (
+            shared == 1 and not _within(density, p.density, kcal=(0.05, 0), grams=(0.05, 0))
+        ):
+            continue
+        score = (shared, _coverage(name, p.display_name))
+        if best is None or score > best:
+            best, twin = score, p
+    return twin
 
 
 def demo() -> None:

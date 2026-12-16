@@ -5,11 +5,13 @@ from datetime import UTC, datetime
 
 from app.application.assistant import Assistant
 from app.application.dto import Intent, ParsedItem, ParsedMessage, Unit
+from app.application.entities import Product
 from app.application.meal_service import MealService
 from app.application.results import LabelRead, MealLogged, Unknown
 from app.application.stats_service import StatsService
 from app.application.weight_service import WeightService
 from app.domain.goals import Goal
+from app.domain.value_objects import Density
 from tests.fakes import (
     InMemoryMealRepo,
     InMemoryProductRepo,
@@ -144,3 +146,58 @@ def test_label_grams_keyboard_always_offers_cancel() -> None:
         assert kb is not None, (package_g, serving_g)  # клавиатуры без кнопок больше нет
         data = [b.callback_data for row in kb.inline_keyboard for b in row]
         assert WIZ_CANCEL in data, (package_g, serving_g)
+
+
+# --- AC-312: упаковку узнаём по числам и имени, молча (INV-4.5) ---
+
+KIRKLAND = ("Kirkland Signature сывороточный протеин (порошок)", (371.4, 71.4, 5.7, 11.4))
+
+
+def _pack(name: str, nums: tuple[float, float, float, float]) -> ParsedItem:
+    k, b, f, c = nums
+    return ParsedItem(
+        name=name, canonical_key="", unit=Unit.GRAM, grams=None, kcal_per_100g=k,
+        protein_per_100g=b, fat_per_100g=f, carb_per_100g=c, confidence=1.0,
+    )
+
+
+async def _scan_after(
+    pinned: tuple[str, tuple[float, float, float, float]], scan: ParsedItem, source: str = "label"
+) -> tuple[int, MealLogged]:
+    """В каталоге `pinned`, присылают фото `scan` → (сколько стало продуктов, запись)."""
+    assistant, users, products = _build(scan)
+    await products.create(Product(
+        canonical_key="pinned", display_name=pinned[0], density=Density(*pinned[1]), source=source,
+        is_estimate=source == "llm",
+    ))
+    user = await _user(users)
+    read = await assistant.read_label(user, b"img")
+    assert isinstance(read, LabelRead)
+    read.draft.items[0].grams = 35
+    done = await assistant.continue_meal(user, read.draft, raw_input="этикетка")
+    assert isinstance(done, MealLogged)
+    return len(await products.list_all()), done
+
+
+async def test_знакомая_упаковка_под_другим_именем_не_плодит_продукт() -> None:
+    n, done = await _scan_after(
+        KIRKLAND, _pack("сывороточный протеин Kirkland, какао", (371.0, 71.4, 5.7, 11.5)))
+    assert n == 1
+    assert done.meal.items[0].name_snapshot == "сывороточный протеин Kirkland, какао"
+    assert done.meal.items[0].is_estimate is False
+
+
+async def test_чужая_упаковка_остаётся_новой() -> None:
+    # Числа разошлись — записываем то, что на упаковке.
+    n, done = await _scan_after(
+        KIRKLAND, _pack("Kirkland Signature сывороточный протеин", (394, 78, 6.9, 4.4)))
+    assert n == 2 and round(done.meal.items[0].macros.kcal) == round(394 * 0.35)
+    # Числа совпали случайно, общих слов нет (фасоль и нут, прод).
+    beans = ("фасоль в томатном соусе", (65, 4.1, 0.5, 11.2))
+    assert (await _scan_after(beans, _pack("нут консервированный", beans[1])))[0] == 2
+    # Общее слово одно («сыр»), а числа лишь близки (Natura и Маасдам, прод).
+    natura = ("сыр рассольный Natura 45%", (334, 25, 26, 0))
+    maasdam = _pack("сыр полутвердый Маасдам 45%", (336.5, 25.4, 26.1, 0))
+    assert (await _scan_after(natura, maasdam))[0] == 2
+    # Оценку модели упаковка не переиспользует: её числа точнее.
+    assert (await _scan_after(KIRKLAND, _pack("протеин Kirkland", KIRKLAND[1]), "llm"))[0] == 2

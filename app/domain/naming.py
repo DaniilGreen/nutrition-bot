@@ -58,12 +58,27 @@ def _tokens(name: str) -> tuple[str, ...]:
     return tuple([w for w in words if w not in _STOP_WORDS] or words)
 
 
+_CYR = dict(zip(
+    "абвгдежзийклмнопрстуфхцчшщъыьэюя",
+    ("a", "b", "v", "g", "d", "e", "zh", "z", "i", "i", "k", "l", "m", "n", "o", "p", "r", "s",
+     "t", "u", "f", "h", "c", "ch", "sh", "sch", "", "i", "", "e", "yu", "ya"), strict=True))
+# Одинаково звучащее — одной буквой: «корона» = «Corona», «милк» = «milk».
+_SOUND = str.maketrans({"c": "k", "y": "i", "w": "v"})
+
+
+@lru_cache(maxsize=8192)
+def _latin(word: str) -> str:
+    """Слово латиницей, чтобы бренд узнавался в обоих алфавитах: «киркланд» = «Kirkland»
+    (INV-4.6). ponytail: побуквенно; «уэй» и «whey» не сойдутся — таблица брендов, если мешает."""
+    return "".join(_CYR.get(ch, ch) for ch in word).translate(_SOUND)
+
+
 @lru_cache(maxsize=8192)
 def _prefixes(name: str) -> frozenset[str]:
-    """Первые три буквы каждого слова. `_same_word` совпадает только при общем начале из 3 букв
-    (или полном равенстве, а у равных слов и начало общее), поэтому имена без общих начал
+    """Первые три буквы каждого слова латиницей. `_same_word` совпадает только при общем начале
+    из 3 букв (или полном равенстве, а у равных слов и начало общее), поэтому имена без общих начал
     точно не совпадут ни одним словом — сравнивать их незачем."""
-    return frozenset(t[:3] for t in _tokens(name))
+    return frozenset(_latin(t)[:3] for t in _tokens(name))
 
 
 def _same_word(a: str, b: str) -> bool:
@@ -75,6 +90,8 @@ def _same_word(a: str, b: str) -> bool:
     """
     if a == b:
         return True
+    if a.isascii() != b.isascii():  # разные алфавиты — сравниваем звучание (INV-4.6)
+        a, b = _latin(a), _latin(b)
     common = 0
     for x, y in zip(a, b, strict=False):  # слова разной длины — обрезка по короткому тут и нужна
         if x != y:
@@ -196,6 +213,9 @@ def demo() -> None:
     # Разная еда с общим префиксом склеиваться не должна (INV-4.2).
     assert not _names_compatible("сыр", "сырники")
     assert not _names_compatible("суши", "сушёный банан")
+    # Бренд в двух алфавитах — одно слово (INV-4.6).
+    assert _names_compatible("киркланд протеин", "Kirkland Signature сывороточный протеин")
+    assert not _names_compatible("рис", "rice cake")
     # Числовые квалификаторы различают жирность.
     assert _qualifiers("творог 5%") != _qualifiers("творог 9%")
     assert _coverage("грудка", "куриная грудка отварная") > 0

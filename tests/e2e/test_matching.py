@@ -212,3 +212,48 @@ async def test_loose_user_name_replaced_by_clean_catalog_name() -> None:
 
     assert isinstance(result, MealLogged)
     assert result.meal.items[0].name_snapshot == "Gold Standard Whey"
+
+
+# --- AC-313: модель дала ключ, имя его не подтвердило — рассудят числа (INV-4.5, INV-4.6) ---
+
+
+async def _say(
+    name: str, nums: tuple[float, float, float, float], pinned: Product, unit_g: float | None = None
+) -> tuple[int, str]:
+    """Модель отдала ключ `pinned` для еды `name` → (сколько стало продуктов, имя в дневнике)."""
+    k, b, f, c = nums
+    item = ParsedItem(
+        name=name, canonical_key=pinned.canonical_key, unit=Unit.GRAM, grams=100, kcal_per_100g=k,
+        protein_per_100g=b, fat_per_100g=f, carb_per_100g=c, unit_weight_g=unit_g, confidence=0.9,
+    )
+    assistant, users, products = _build(
+        StubNlu(ParsedMessage(intent=Intent.MEAL, confidence=0.9, items=[item])))
+    await products.create(pinned)
+    done = await assistant.process(await _new_user(users), name)
+    assert isinstance(done, MealLogged)
+    return len(await products.list_all()), done.meal.items[0].name_snapshot
+
+
+def _pin(name: str, nums: tuple[float, float, float, float], **kw: object) -> Product:
+    return Product(canonical_key="pinned_key", display_name=name, density=Density(*nums), **kw)
+
+
+async def test_бренд_кириллицей_узнан() -> None:
+    kirkland = _pin("Kirkland Signature сывороточный протеин (порошок)", (371.4, 71.4, 5.7, 11.4),
+                    source="label")
+    assert await _say("киркланд протеин", (380, 77, 5, 9), kirkland) == (1, "киркланд протеин")
+
+
+async def test_ключ_и_близкие_числа_тот_же_продукт() -> None:
+    whey = _pin("Протеин (сывороточный)", (370, 75, 6, 8), source="curated")
+    # В дневнике — слова человека, а не каталога: бренд не стираем (INV-4.4).
+    assert await _say("MyWay Impact Whey", (370, 75, 5, 8), whey) == (1, "MyWay Impact Whey")
+
+
+async def test_ключ_без_близких_чисел_чужой_продукт() -> None:
+    pho = _pin("фо бо большой", (80, 5, 2.5, 9))
+    assert (await _say("суп без лапши", (45, 6, 2, 1), pho))[0] == 2
+    saigon = _pin("Пиво Сайгон", (42, 0.4, 0, 3.6), unit_weight_g=330)
+    assert (await _say("Sapporo", (43, 0.4, 0, 3.5), saigon, unit_g=500))[0] == 2  # вес штуки
+    milk = _pin("молоко 3.2%", (60, 3, 3.2, 4.7))
+    assert (await _say("молочко 2.5%", (57, 3, 2.5, 4.7), milk))[0] == 2  # INV-4.3
