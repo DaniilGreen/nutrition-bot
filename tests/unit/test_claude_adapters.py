@@ -192,6 +192,30 @@ async def test_разбор_форма_запроса_и_ответ():
     assert "cache_control" not in message and "200 г курицы" in message["text"]
 
 
+async def test_каталог_блоками_новый_ключ_меняет_только_хвост():
+    """AC-314: старые блоки побайтно те же, и на последнем из них есть метка кэша."""
+    from app.infrastructure.nlu.prompts import catalog_prompt
+
+    async def content(n: int) -> list:
+        client = Client(_msg(_meal_json()))
+        await ClaudeNlu(client, "claude-sonnet-5-5", sample_k=1).parse("рис", keys[:n])
+        return client.requests[0]["messages"][0]["content"]
+
+    keys = [f"key_{i}" for i in range(301)]
+    for n, blocks in ((1, 1), (100, 1), (250, 3)):
+        *catalog, _ = await content(n)
+        assert len(catalog) == blocks
+        assert "".join(b["text"] for b in catalog) + "\n\n" == catalog_prompt(keys[:n])
+        assert [i for i, b in enumerate(catalog) if "cache_control" in b] == \
+            list(range(blocks))[-2:]
+
+    for n in (250, 300):
+        before, after = (await content(n))[:-1], (await content(n + 1))[:-1]
+        stable = after[:-1]  # всё, кроме хвоста
+        assert [b["text"] for b in before[:len(stable)]] == [b["text"] for b in stable]
+        assert "cache_control" in before[len(stable) - 1] and "cache_control" in stable[-1]
+
+
 async def test_сэмплы_согласия_независимые_вызовы_после_первого():
     """AC-256: три вызова без temperature; сэмплы стартуют после первого — иначе не прочли бы
     кэш, который он записал."""

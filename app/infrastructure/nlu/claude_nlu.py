@@ -10,7 +10,7 @@
   `parse_samples`), и сэмплы читают кэш, который он записал: параллельные — не читали бы;
 - JSON — `output_config.format`, и разбор после проверки `stop_reason`: отказ и обрезка —
   «не понял», а не исключение в повторы;
-- кэш явный: часовые метки на системном промпте и на каталоге ключей.
+- кэш явный: часовые метки на системном промпте и на двух последних блоках каталога (D-101).
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from app.infrastructure.claude_compat import (
     request_params,
 )
 from app.infrastructure.nlu.openai_nlu import TIMEOUT_S, OpenAiNlu, _to_dto
-from app.infrastructure.nlu.prompts import SYSTEM_PROMPT, catalog_prompt, message_prompt
+from app.infrastructure.nlu.prompts import SYSTEM_PROMPT, catalog_blocks, message_prompt
 from app.infrastructure.nlu.schema import NluResult
 
 log = logging.getLogger(__name__)
@@ -73,6 +73,11 @@ class ClaudeNlu(OpenAiNlu):
         await self._meter_usage(await self._create("", known_keys, 1), meter)
 
     async def _create(self, text: str, known_keys: Sequence[str], max_tokens: int) -> Any:
+        # Новый продукт меняет только последний блок; метка на предпоследнем читает старую часть
+        # каталога из кэша, метка на последнем — держит в кэше хвост (D-101).
+        blocks = catalog_blocks(known_keys)
+        catalog = [{"type": "text", "text": block} for block in blocks[:-2]]
+        catalog += [cached_text(block) for block in blocks[-2:]]
         return await self._client.messages.create(
             model=self._model,
             max_tokens=max_tokens,
@@ -80,10 +85,8 @@ class ClaudeNlu(OpenAiNlu):
             messages=[{
                 "role": "user",
                 "content": [
-                    # Каталог меняется только с новым продуктом — своя метка, и сообщение
-                    # человека после неё не сбрасывает кэш каталога.
-                    cached_text(catalog_prompt(known_keys)),
-                    {"type": "text", "text": message_prompt(text)},
+                    *catalog,
+                    {"type": "text", "text": "\n\n" + message_prompt(text)},
                 ],
             }],
             timeout=self._timeout,
