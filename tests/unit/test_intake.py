@@ -53,7 +53,7 @@ def test_бот_прогоняет_фразу_как_сообщение_влад
             sent.append(update.message)
 
     asyncio.run(relay.deliver(Bot(), Dp(), {"text": "гречка 200 г", "tg": OWNER}))
-    assert sent[0] == (OWNER, "🍓 С малинки: гречка 200 г")
+    assert sent[0] == (OWNER, "С малинки: гречка 200 г")
     m = sent[1]
     assert m.text == "гречка 200 г" and m.from_user.id == OWNER
     assert m.chat.id == OWNER and m.message_id == 77
