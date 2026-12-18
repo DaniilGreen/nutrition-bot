@@ -17,6 +17,7 @@ from aiogram.methods import AnswerCallbackQuery, GetUpdates
 from app.bot.handlers import router
 from app.bot.menu import setup_bot_commands, setup_miniapp_button
 from app.bot.middlewares import ServicesMiddleware, WidgetQueryMiddleware
+from app.bot.relay import relay_loop
 from app.bot.reminders import run_reminder_loop
 from app.config import get_settings
 from app.container import Container, check_provider
@@ -121,6 +122,8 @@ async def main() -> None:
     await seed_curated(container.db.session_factory)
 
     tasks: list[asyncio.Task[None]] = [asyncio.create_task(keep_connections(bot))]
+    # FR-52: фразы с малинки — как сообщения владельца, через этот же диспетчер.
+    tasks.append(asyncio.create_task(relay_loop(bot, dp)))
     if hasattr(container.nlu, "warm"):  # кэш с TTL есть только у Claude (D-99)
         tasks.append(asyncio.create_task(
             run_warm_loop(container.nlu, container.db.session_factory)
