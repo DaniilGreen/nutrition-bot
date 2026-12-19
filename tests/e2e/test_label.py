@@ -183,7 +183,7 @@ async def test_знакомая_упаковка_под_другим_имене�
     n, done = await _scan_after(
         KIRKLAND, _pack("сывороточный протеин Kirkland, какао", (371.0, 71.4, 5.7, 11.5)))
     assert n == 1
-    assert done.meal.items[0].name_snapshot == "сывороточный протеин Kirkland, какао"
+    assert done.meal.items[0].name_snapshot == KIRKLAND[0]  # строка дня — имя каталога (D-103)
     assert done.meal.items[0].is_estimate is False
     # Модель вписала в имя «100%», а жирность съела как порцию «3.9 г» (молоко, прод 17.12).
     milk = ("молоко коровье свежее пастеризованное 3.9% (Vinamilk)", (65.1, 3.1, 3.9, 4.4))

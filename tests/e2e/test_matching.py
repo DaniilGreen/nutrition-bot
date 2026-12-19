@@ -149,11 +149,11 @@ def _gs_product():
     )
 
 
-async def test_specific_user_name_survives_curated_match() -> None:
-    """Пользователь назвал бренд и вкус — в историю должно попасть ЕГО имя, а не общее.
+async def test_specific_user_name_gets_catalog_line() -> None:
+    """Назвал бренд и вкус, а узнан общий продукт — строка дня под именем каталога (D-103).
 
-    Цифры при этом по-прежнему из каталога (INV-2), спор только об имени: иначе по записи не
-    отличить верное совпадение от ошибочного, а именно это и не устроило владельца (баг #30).
+    До 19.12.2026 здесь оставалось имя человека (баг #30); владелец выбрал одинаковые строки
+    одного продукта. Цифры, как и прежде, из каталога (INV-2), дубль не заводится.
     """
     assistant, users, products = _build(
         StubNlu(_item("Optimum Nutrition Gold Standard Whey Double Rich Chocolate",
@@ -166,7 +166,7 @@ async def test_specific_user_name_survives_curated_match() -> None:
 
     assert isinstance(result, MealLogged)
     item = result.meal.items[0]
-    assert "Double Rich Chocolate" in item.name_snapshot  # вкус и линейка не потеряны
+    assert item.name_snapshot == "Gold Standard Whey"
     assert item.macros.kcal == 395.0  # 100 г x 395/100 — плотность всё ещё каталожная
     assert await products.all_keys() == ["gold_standard_whey"]  # дубль не создан
 
@@ -241,13 +241,13 @@ def _pin(name: str, nums: tuple[float, float, float, float], **kw: object) -> Pr
 async def test_бренд_кириллицей_узнан() -> None:
     kirkland = _pin("Kirkland Signature сывороточный протеин (порошок)", (371.4, 71.4, 5.7, 11.4),
                     source="label")
-    assert await _say("киркланд протеин", (380, 77, 5, 9), kirkland) == (1, "киркланд протеин")
+    assert await _say("киркланд протеин", (380, 77, 5, 9), kirkland) == (1, kirkland.display_name)
 
 
 async def test_ключ_и_близкие_числа_тот_же_продукт() -> None:
     whey = _pin("Протеин (сывороточный)", (370, 75, 6, 8), source="curated")
-    # В дневнике — слова человека, а не каталога: бренд не стираем (INV-4.4).
-    assert await _say("MyWay Impact Whey", (370, 75, 5, 8), whey) == (1, "MyWay Impact Whey")
+    # Узнан по ключу и числам — строка дня под именем каталога, бренд из неё уходит (D-103).
+    assert await _say("MyWay Impact Whey", (370, 75, 5, 8), whey) == (1, "Протеин (сывороточный)")
 
 
 async def test_ключ_без_близких_чисел_чужой_продукт() -> None:

@@ -144,20 +144,9 @@ class MealService:
             estimated = estimated or product.is_estimate
             grams = _grams_for(parsed_item, product)
             macros = _item_macros(parsed_item, product, grams)
-            # Для выверенного каталога показываем чистое имя продукта, а не искажённый ввод/STT
-            # («суп фубуо большой» → «Фо бо»). НО не когда пользователь конкретнее каталога:
-            # если его имя содержит каталожное целиком, он добавил бренд/вкус/линейку, и стирать
-            # это нельзя — иначе «Optimum Nutrition … Double Rich Chocolate» превращается в
-            # «Gold Standard Whey», и по записи уже не отличить верное совпадение от ошибочного
-            # (баг #30). Мусор от STT каталожное имя не покрывает — его по-прежнему заменяем.
-            user_is_specific = _coverage(product.display_name, parsed_item.name) >= 0.99
-            # Узнали по числам, а имя не сошлось (INV-4.5) — тоже остаётся имя человека.
-            display_name = (
-                product.display_name
-                if product.source in ("curated", "manual", "recipe") and not user_is_specific
-                and _names_compatible(parsed_item.name, product.display_name)
-                else parsed_item.name
-            )
+            # D-103: строка дня — имя из каталога, как бы продукт ни назвали: одна банка — одна
+            # строка. Новый продукт и так назван словами человека (`_resolve_product`).
+            display_name = product.display_name
             # INV-7.1: вычли несъедобное — скажи об этом. Человек назвал 400 г с костью,
             # увидел в ленте 260 и прочитал это как поломку (багрепорт #34). Пояснение
             # идёт в СНАПШОТ позиции, а не в имя продукта: оно про одну запись, и
