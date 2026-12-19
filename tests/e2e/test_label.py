@@ -185,6 +185,10 @@ async def test_знакомая_упаковка_под_другим_имене�
     assert n == 1
     assert done.meal.items[0].name_snapshot == "сывороточный протеин Kirkland, какао"
     assert done.meal.items[0].is_estimate is False
+    # Модель вписала в имя «100%», а жирность съела как порцию «3.9 г» (молоко, прод 17.12).
+    milk = ("молоко коровье свежее пастеризованное 3.9% (Vinamilk)", (65.1, 3.1, 3.9, 4.4))
+    scan = _pack("молоко свежее коровье 100% (жирность 3.9 г/100 мл)", milk[1])
+    assert (await _scan_after(milk, scan))[0] == 1
 
 
 async def test_чужая_упаковка_остаётся_новой() -> None:

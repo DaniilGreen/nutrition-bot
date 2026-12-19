@@ -142,18 +142,15 @@ _L = TypeVar("_L", bound=_Labelled)
 
 def label_twin(name: str, density: Density, products: Iterable[_L]) -> _L | None:
     """Уже записанный продукт с той же упаковки: числа те же и в именах есть общее слово
-    (INV-4.5). Число без имени не доказывает: у фасоли и нута таблицы совпали."""
+    (INV-4.5). Число без имени не доказывает: у фасоли и нута таблицы совпали. Числа в самом
+    имени («100%», «жирность 3.9 г/100 мл») не разводят: жирность видна в числах упаковки."""
     best: tuple[int, float] | None = None
     twin: _L | None = None
-    quals = set(_qualifiers_t(name))
     for p in products:
         if p.source not in ("label", "manual"):
             continue  # оценку модели упаковка уточняет, а не переиспользует
         if not _within(density, p.density, kcal=(1.5, 0.015), grams=(0.15, 0.03)):
             continue
-        pinned_quals = set(_qualifiers_t(p.display_name))
-        if quals and pinned_quals and quals.isdisjoint(pinned_quals):
-            continue  # INV-4.3
         pool = _tokens(p.display_name)
         shared = sum(any(_same_word(t, w) for w in pool) for t in _tokens(name))
         if not shared or (
