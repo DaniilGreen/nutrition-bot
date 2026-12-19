@@ -639,6 +639,7 @@
       if (t.dataset.sagain) return entryAct(sh, 'again');
       if (t.dataset.sremove) return entryAct(sh, 'remove');
       if (t.dataset.sfix) return entryAct(sh, 'fix');
+      if (t.dataset.sfixopen) { sh.fixOpen = true; return paintSheet(); }
     }
     if (t.dataset.sg) { sh.pick = Number(t.dataset.sg); sh.own = false; return paintSheet(); }
     if (t.dataset.sown) { sh.own = true; return paintSheet(); }
@@ -690,11 +691,24 @@
     }
     if (e.target.id === 'sfix' && state.sheet) { state.sheet.fix = e.target.value; return; }
     if (e.target.id !== 'sgrams' || !state.sheet) return;
-    var sv = document.getElementById('ssave');
-    if (sv) sv.textContent = 'Сохранить · ' + n(Number(e.target.value)) + ' г';
-    state.sheet.pick = Number(e.target.value);
+    var sv = document.getElementById('ssave'), typed = Number(e.target.value);
+    if (sv) sv.textContent = 'Сохранить · ' + n(typed) + ' г';
+    state.sheet.pick = typed;
+    if (state.sheet.mode === 'entry') {  // поле видно всегда (D-MA-31): кнопка и чипы — следом
+      if (sv) sv.hidden = typed === Math.round(state.sheet.base);
+      sheetEl.querySelectorAll('[data-sg]').forEach(function (c) {
+        var on = Number(c.dataset.sg) === typed;
+        c.classList.toggle('on', on);
+        c.setAttribute('aria-pressed', String(on));
+      });
+    }
     var pv = document.getElementById('sprev');
     if (pv) pv.innerHTML = sheetPreview(state.sheet);
+  });
+  /* Тап по граммам выделяет число: «35» набирается поверх «30», без стирания. */
+  sheetEl.addEventListener('focusin', function (e) {
+    if (e.target.id !== 'sgrams') return;
+    setTimeout(function () { try { e.target.select(); } catch (_) { /* не у всех полей */ } }, 0);
   });
   sheetEl.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') closeSheet();
@@ -734,28 +748,40 @@
   }
 
   /* Вес чипами: половина · как есть · полтора · ×2 (ресёрч §6.27: популярные порции под
-     пальцем, без набора цифр) и «своё». */
+     пальцем, без набора цифр). Своё число — в поле под ними, оно видно сразу (D-MA-31). */
   function entryChips(sh) {
     var g = Math.round(sh.base);
     var xs = [Math.round(g / 2), g, Math.round(g * 1.5), g * 2];
     return xs.filter(function (x, k) { return x > 0 && xs.indexOf(x) === k; }).map(function (x) {
-      var on = !sh.own && x === sh.pick;
+      var on = x === Number(sh.pick);
       var tail = x === g ? ' · как есть' : x === g * 2 ? ' · ×2' : '';
       return '<button class="chip' + (on ? ' on' : '') + '" data-sg="' + x + '" aria-pressed="' +
         on + '">' + n(x) + ' г' + tail + '</button>';
-    }).join('') + '<button class="chip' + (sh.own ? ' on' : '') + '" data-sown="1" aria-pressed="' +
-      sh.own + '">своё…</button>';
+    }).join('');
   }
 
   function paintEntrySheet(sh) {
     var changed = !sh.fixed && Number(sh.pick) !== Math.round(sh.base);
-    var own = sh.own
-      ? '<label class="composer" style="margin:0">' +
+    /* Поле граммов на виду: вес правят чаще всего (30 → 35). Набор цифр шторку не
+       перерисовывает (фокус) — подпись «Сохранить», чипы и предпросмотр меняет input-обработчик. */
+    var grams = sh.fixed ? ''
+      : '<label class="composer" style="margin:0">' +
         '<input id="sgrams" type="number" inputmode="numeric" min="1" max="2000" ' +
-        'value="' + (sh.pick || '') + '" aria-label="Граммы" ' +
+        'enterkeyhint="done" value="' + (sh.pick || '') + '" aria-label="Граммы" ' +
         'style="flex-grow:1;background:none;border:0;color:var(--text);font:inherit;' +
-        'outline:none;min-width:0"><span class="mic">г</span></label>'
-      : '';
+        'outline:none;min-width:0"><span class="mic">г</span></label>';
+    /* «Поправить словами» — за кнопкой: им почти не пользуются. У позиции со своими
+       цифрами другой правки нет — там поле открыто сразу. */
+    var fix = sh.fixed || sh.fixOpen
+      ? '<label class="composer" style="margin:0">' +
+          '<input id="sfix" type="text" autocomplete="off" enterkeyhint="done" ' +
+          'placeholder="Поправить словами: «это был булгур»" value="' + esc(sh.fix) + '" ' +
+          'aria-label="Поправить словами" style="flex-grow:1;background:none;border:0;' +
+          'color:var(--text);font:inherit;outline:none;min-width:0">' +
+          '<button class="scam" data-sfix="1" aria-label="Поправить" style="width:auto;' +
+            'padding:0 12px;font:inherit;font-size:var(--f-body-s)">' +
+            (sh.busy === 'fix' ? '…' : 'Ок') + '</button></label>'
+      : '<button class="ghost" data-sfixopen="1">Поправить словами…</button>';
     sheetEl.innerHTML =
       '<div class="sheet-back" data-sclose="1"></div>' +
       '<div class="sheet" role="dialog" aria-modal="true" aria-label="' + esc(sh.title) + '">' +
@@ -764,29 +790,19 @@
           '<div style="flex-grow:1;min-width:0"><div class="sh-t">' + esc(sh.title) + '</div>' +
           '<div class="mic" style="margin-top:4px">' + esc(sh.sub) + '</div></div>' +
           '<button class="x" data-sclose="1" aria-label="Закрыть">✕</button></div>' +
-        (sh.fixed ? '' : '<div class="sh-chips">' + entryChips(sh) + '</div>') + own +
-        '<label class="composer" style="margin:0">' +
-          '<input id="sfix" type="text" autocomplete="off" enterkeyhint="done" ' +
-          'placeholder="Поправить словами: «это был булгур»" value="' + esc(sh.fix) + '" ' +
-          'aria-label="Поправить словами" style="flex-grow:1;background:none;border:0;' +
-          'color:var(--text);font:inherit;outline:none;min-width:0">' +
-          '<button class="scam" data-sfix="1" aria-label="Поправить" style="width:auto;' +
-            'padding:0 12px;font:inherit;font-size:var(--f-body-s)">' +
-            (sh.busy === 'fix' ? '…' : 'Ок') + '</button></label>' +
+        (sh.fixed ? '' : '<div class="sh-chips">' + entryChips(sh) + '</div>') + grams +
         '<div class="sh-prev" id="sprev">' + sheetPreview(sh) + '</div>' +
-        /* При «своё…» кнопка есть всегда: набор цифр не перерисовывает шторку (фокус),
-           подпись обновляется на месте. */
-        (changed || sh.own
-          ? '<button class="primary" id="ssave" data-ssave="1">Сохранить · ' + n(sh.pick) +
-            ' г</button>'
-          : '') +
+        (sh.fixed ? ''
+          : '<button class="primary" id="ssave" data-ssave="1"' + (changed ? '' : ' hidden') +
+            '>Сохранить · ' + n(sh.pick) + ' г</button>') +
         '<div class="sh-two">' +
           '<button class="ghost" data-sagain="1">↻ Ещё раз сегодня</button>' +
           '<button class="ghost danger" data-sremove="1">Убрать</button></div>' +
+        fix +
       '</div>';
-    if (sh.own) {
-      var inp = document.getElementById('sgrams');
-      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    if (sh.fixOpen && !sh.fixed) {
+      var inp = document.getElementById('sfix');
+      if (inp) inp.focus();
     }
   }
 
