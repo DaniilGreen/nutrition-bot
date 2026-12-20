@@ -2993,7 +2993,7 @@
        единственная видимая кнопка при набранном вводе запускала запись —
        отправить можно было только клавишей Enter, которой на телефоне нет
        под рукой. */
-    var hasText = !!(state.text || '').trim() || sayFocused;
+    var hasText = !!(state.text || '').trim();
     /* «Сразу открывать микрофон»: включаем запись при первом показе «Дня»,
        один раз за сессию — иначе она перезапускалась бы на каждой перерисовке. */
     if (state.micFirst && !state.micAutoDone && !rec) {
@@ -3017,7 +3017,7 @@
         '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
         'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
         '<path d="M5 12h14M13 6l6 6-6 6"/></svg></button>' +
-      '<button id="mic" class="' + (rec ? 'rec' : '') + (hasText && !rec ? ' hidden' : '') + '" ' +
+      '<button id="mic" class="' + (rec ? 'rec' : '') + (hasText ? ' hidden' : '') + '" ' +
         'aria-label="' + (rec ? 'Остановить запись' : 'Записать голосом') + '">' +
         (rec
           ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
@@ -4698,40 +4698,21 @@
     }
   });
 
-  /* Поле не трогаем (MA-INV-85): только какая из кнопок видна (MA-INV-88).
-     Пока поле в фокусе, видна стрелка: клавиатура айфона держит недописанное
-     слово размеченным и то шлёт input, то нет, то отдаёт пустое значение —
-     по тексту стрелка мигала и пропадала. Голос при открытой клавиатуре есть
-     в ней самой. Без фокуса решает текст: есть — стрелка, нет — микрофон. */
-  var sayFocused = false;
-  function syncSay(inp) {
-    inp = inp || document.getElementById('say');
-    if (!inp) return;
-    state.text = inp.value;
-    var has = sayFocused || !!state.text.trim(), st = document.getElementById('sendtext'),
-        mic = document.getElementById('mic');
-    if (st) st.classList.toggle('hidden', !has || state.recording);
-    if (mic) mic.classList.toggle('hidden', has && !state.recording);
-  }
-  root.addEventListener('focusin', function (e) {
-    if (e.target.id !== 'say') return;
-    sayFocused = true; syncSay(e.target);
-  });
-  /* С задержкой: тап по стрелке сперва снимает фокус, и без паузы под пальцем
-     оказался бы уже микрофон. */
-  root.addEventListener('focusout', function (e) {
-    if (e.target.id !== 'say') return;
-    setTimeout(function () {
-      var inp = document.getElementById('say');
-      sayFocused = !!inp && document.activeElement === inp;
-      syncSay(inp);
-    }, 300);
-  });
-
   root.addEventListener('input', function (e) {
     /* Имя набора приёма пищи переживает перерисовку дня (фоновую или после отказа). */
     if (e.target.id === 'sessname') { state.sessName = e.target.value; return; }
-    if (e.target.id === 'say') return syncSay(e.target);
+    if (e.target.id === 'say') {
+      state.text = e.target.value;
+      /* Поле не трогаем (MA-INV-85): только какая из кнопок видна. Второй
+         аргумент toggle строго true/false (MA-INV-88): state.recording до первой
+         записи undefined, `false || undefined` давало toggle без силы, и стрелка
+         переключалась на каждой букве — мигала, пропадала, ждала пробела. */
+      var has = !!state.text.trim(), st = document.getElementById('sendtext'),
+          mic = document.getElementById('mic');
+      if (st) st.classList.toggle('hidden', !has || !!state.recording);
+      if (mic) mic.classList.toggle('hidden', has);
+      return;
+    }
     if (e.target.id === 'ptotal' || (e.target.dataset && e.target.dataset.pg)) {
       return photoInput(e.target);
     }
