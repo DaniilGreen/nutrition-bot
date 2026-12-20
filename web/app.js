@@ -4784,6 +4784,37 @@
     document.documentElement.style.setProperty('--top-inset', top + 'px');
   }
 
+  /* MA-INV-89: окно Telegram сжимается над клавиатурой, и вкладки, прибитые
+     к низу, ехали следом. Пока в фокусе текстовое поле, прячем их (body.kb).
+     Закрыть клавиатуру — смахнуть вниз мимо поля: смахивание окна выключено
+     (MA-INV-87), и привычного жеста не осталось. */
+  function textField(el) {
+    if (!el) return false;
+    if (el.tagName === 'TEXTAREA') return true;
+    return el.tagName === 'INPUT' &&
+      !/^(file|checkbox|radio|button|submit|range|color|hidden)$/.test(el.type);
+  }
+  document.addEventListener('focusin', function (e) {
+    if (textField(e.target)) document.body.classList.add('kb');
+  });
+  document.addEventListener('focusout', function () {
+    /* Переход между полями даёт focusout и сразу focusin: ждём, иначе
+       вкладки моргнули бы. */
+    setTimeout(function () {
+      document.body.classList.toggle('kb', textField(document.activeElement));
+    }, 60);
+  });
+  var swipeY = null;
+  document.addEventListener('touchstart', function (e) {
+    swipeY = textField(e.target) ? null : e.touches[0].clientY;
+  }, { passive: true });
+  document.addEventListener('touchmove', function (e) {
+    if (swipeY === null || e.touches[0].clientY - swipeY < 40) return;
+    swipeY = null;
+    var a = document.activeElement;
+    if (textField(a)) a.blur();
+  }, { passive: true });
+
   tg.ready();
   tg.expand();
   /* MA-INV-87: на телефоне весь экран, закрывают стрелкой вниз в шапке Telegram, а не

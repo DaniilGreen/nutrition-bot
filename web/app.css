@@ -544,6 +544,10 @@ nav button[aria-current="page"]{color:var(--accent)}
   background:var(--surface-2);box-shadow:0 6px 20px rgba(0,0,0,.5)}
 /* Место под него, чтобы последнее сообщение не пряталось под полем. */
 body.ai{padding-bottom:calc(var(--tabbar) + 76px + env(safe-area-inset-bottom))}
+/* MA-INV-89: клавиатура открыта — вкладки остаются под ней, а не едут наверх
+   вместе с окном. Поле ассистента тогда садится прямо на клавиатуру. */
+body.kb nav{display:none}
+body.kb .composer.ask{bottom:var(--s-3)}
 
 /* ── «Ещё раз» и шторка порции (§6.25) ─────────────────────────────────── */
 .again{flex-shrink:0;align-self:center;background:none;border:1px solid var(--surface-3);
