@@ -4698,18 +4698,38 @@
     }
   });
 
+  /* Поле не трогаем (MA-INV-85): только какая из кнопок видна. Клавиатура
+     айфона держит недописанное слово «размеченным» (подсказки, автозамена) и
+     событие input шлёт не всегда — стрелка появлялась только после пробела.
+     Поэтому сверяемся ещё по keyup, концу набора слова и раз в 150 мс, пока
+     поле в фокусе (MA-INV-88). */
+  function syncSay(inp) {
+    inp = inp || document.getElementById('say');
+    if (!inp) return;
+    state.text = inp.value;
+    var has = !!state.text.trim(), st = document.getElementById('sendtext'),
+        mic = document.getElementById('mic');
+    if (st) st.classList.toggle('hidden', !has || state.recording);
+    if (mic) mic.classList.toggle('hidden', has);
+  }
+  var sayPoll = null;
+  ['keyup', 'compositionupdate', 'compositionend'].forEach(function (ev) {
+    root.addEventListener(ev, function (e) { if (e.target.id === 'say') syncSay(e.target); });
+  });
+  root.addEventListener('focusin', function (e) {
+    if (e.target.id !== 'say') return;
+    clearInterval(sayPoll);
+    sayPoll = setInterval(function () {
+      var inp = document.getElementById('say');
+      if (!inp || document.activeElement !== inp) { clearInterval(sayPoll); sayPoll = null; return; }
+      if (inp.value !== state.text) syncSay(inp);
+    }, 150);
+  });
+
   root.addEventListener('input', function (e) {
     /* Имя набора приёма пищи переживает перерисовку дня (фоновую или после отказа). */
     if (e.target.id === 'sessname') { state.sessName = e.target.value; return; }
-    if (e.target.id === 'say') {
-      state.text = e.target.value;
-      /* Поле не трогаем (MA-INV-85): только какая из кнопок видна. */
-      var has = !!state.text.trim(), st = document.getElementById('sendtext'),
-          mic = document.getElementById('mic');
-      if (st) st.classList.toggle('hidden', !has || state.recording);
-      if (mic) mic.classList.toggle('hidden', has);
-      return;
-    }
+    if (e.target.id === 'say') return syncSay(e.target);
     if (e.target.id === 'ptotal' || (e.target.dataset && e.target.dataset.pg)) {
       return photoInput(e.target);
     }
