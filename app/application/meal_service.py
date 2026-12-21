@@ -42,6 +42,7 @@ from app.domain.naming import (
     _names_compatible,
     _norm,
     _qualifiers,
+    _rag_qualifiers,
     _typo_matches,
     match_names,
 )
@@ -1036,8 +1037,8 @@ def best_product_match(
     best_score = 0.0
     for product in products:
         pinned = product.display_name
-        if _qualifiers(name) != _qualifiers(pinned):
-            continue  # INV-4.3: «творог 5%» ≠ «творог 9%»
+        if _rag_qualifiers(name) != _rag_qualifiers(pinned):
+            continue  # INV-4.3: «творог 5%» ≠ «творог 9%», «Double cheeseburger» ≠ «cheeseburger»
         score = min(_coverage(name, pinned), _coverage(pinned, name))
         if score > best_score:
             best, best_score = product, score

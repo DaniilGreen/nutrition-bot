@@ -131,6 +131,20 @@ def _qualifiers_t(name: str) -> tuple[str, ...]:
     return tuple(sorted(re.findall(r"\d+[.,]?\d*", stripped)))
 
 
+# Слова-множители — те же числа (D-104): «Double cheeseburger» — две котлеты, как «burger 2 lớp»,
+# и не «cheeseburger». ponytail: начала слов; «двойн» ловит все падежи «двойной».
+_MULTIPLIERS = (("double", "2"), ("дабл", "2"), ("двойн", "2"),
+                ("triple", "3"), ("трипл", "3"), ("тройн", "3"))
+
+
+def _rag_qualifiers(name: str) -> tuple[str, ...]:
+    """INV-4.3 для поиска по одному имени (INV-5): числа и слова-множители (D-104). Только там:
+    ключ от модели — её суждение, и она знает, что «Double Rich Chocolate» — вкус, а не две
+    порции (баг #30). Поиску по словам судить нечем."""
+    words = [n for t in _tokens(name) for w, n in _MULTIPLIERS if t.startswith(w)]
+    return tuple(sorted(_qualifiers_t(name) + tuple(words)))
+
+
 _KEY_RE = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)+")
 
 
@@ -218,6 +232,10 @@ def demo() -> None:
     assert not _names_compatible("рис", "rice cake")
     # Числовые квалификаторы различают жирность.
     assert _qualifiers("творог 5%") != _qualifiers("творог 9%")
+    # Множитель — то же число, но только в поиске по имени (D-104).
+    assert _rag_qualifiers("cheeseburger") != _rag_qualifiers("Double cheeseburger")
+    assert _rag_qualifiers("burger 2 lớp") == _rag_qualifiers("Двойной бургер")
+    assert _names_compatible("Whey Double Rich Chocolate", "Whey")  # ключ модели решает сам
     assert _coverage("грудка", "куриная грудка отварная") > 0
     print("сравнение имён: ок")
 

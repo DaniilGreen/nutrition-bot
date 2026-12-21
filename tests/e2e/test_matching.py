@@ -257,3 +257,33 @@ async def test_ключ_без_близких_чисел_чужой_продук
     assert (await _say("Sapporo", (43, 0.4, 0, 3.5), saigon, unit_g=500))[0] == 2  # вес штуки
     milk = _pin("молоко 3.2%", (60, 3, 3.2, 4.7))
     assert (await _say("молочко 2.5%", (57, 3, 2.5, 4.7), milk))[0] == 2  # INV-4.3
+
+
+async def test_одинарный_бургер_не_берёт_двойной() -> None:
+    """AC-317 (D-104): 6 общих слов из 8 — выше порога, но «Double» — число, а не слово.
+    21.12.2026 одинарный записался весом двойного: 165 г, 412 ккал вместо 115 г модели."""
+    double = _pin("Double layer beef burger with cheese McDonald’s", (250, 14, 12.5, 20.5),
+                  unit_weight_g=165)
+    item = ParsedItem(
+        name="beef burger with cheese McDonald’s", canonical_key="cheeseburger_beef",
+        unit=Unit.PIECE, quantity=1, grams=115, unit_weight_g=115, kcal_per_100g=250,
+        protein_per_100g=13, fat_per_100g=10, carb_per_100g=27, confidence=0.9,
+    )
+    assistant, users, products = _build(
+        StubNlu(ParsedMessage(intent=Intent.MEAL, confidence=0.9, items=[item])))
+    await products.create(double)
+    done = await assistant.process(await _new_user(users), item.name)
+    assert isinstance(done, MealLogged)
+    assert done.meal.items[0].grams == 115
+    assert len(await products.list_all()) == 2
+
+
+def test_множитель_различает_еду() -> None:
+    from app.application.meal_service import best_product_match
+
+    double = _pin("Double cheeseburger", (270, 16, 13, 21))
+    assert best_product_match("cheeseburger double", [double]) is double
+    assert best_product_match("cheeseburger", [double]) is None
+    two = _pin("двойной бургер с сыром", (270, 16, 13, 21))
+    assert best_product_match("бургер с сыром двойной", [two]) is two
+    assert best_product_match("бургер с сыром", [two]) is None
