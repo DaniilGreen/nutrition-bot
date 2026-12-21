@@ -3,5 +3,5 @@
 function AR(q){document.querySelectorAll('.ar').forEach(x=>x.setAttribute('stroke-dasharray',x.dataset.l*q+' 400'))}
 function hero(){const g=D.g,e=D.e,CL=['--br','--pr','--fa','--ca'];
 $('hero').innerHTML='<svg viewBox="0 0 120 120">'+e.map((v,i)=>{const r=52-11*i,l=(g[i]>0?6.283*r*Math.min(1,v/g[i]):0).toFixed(1);return'<circle cx=60 cy=60 r='+r+' fill=none stroke="var(--tr)" stroke-width=9 /><circle class=ar data-l='+l+' cx=60 cy=60 r='+r+' fill=none stroke="var('+CL[i]+')" stroke-width=9 stroke-dasharray="'+l+' 400"/>'}).join('')+'</svg><div class=rw>'+
-e.map((v,i)=>'<em>'+['Ккал','Белок','Жир','Углеводы'][i]+'</em><b>'+(i?v:NU(v))+'</b><small>/'+g[i]+'</small><i'+(!i&&v>g[0]?' style="color:var(--dg)"':'')+'>'+(g[i]>0?Math.round(v/g[i]*100):0)+'%</i>').join('')+'<em>'+D.f[0]+'</em><b>'+D.f[1]+'</b></div>';$('ft').innerHTML='';wk(D.w);}
+e.map((v,i)=>'<em>'+['Ккал','Белок','Жир','Углеводы'][i]+'</em><b>'+(i?v:NU(v))+'</b><small>/'+g[i]+'</small><i'+(!i&&D.kc?' style="color:var('+D.kc+')"':'')+'>'+(g[i]>0?Math.round(v/g[i]*100):0)+'%</i>').join('')+'<em>'+D.f[0]+'</em><b>'+D.f[1]+'</b></div>';$('ft').innerHTML='';wk(D.w);}
 </script>

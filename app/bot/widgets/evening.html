@@ -25,8 +25,8 @@ let D=null,B=0;
 function pill(){const s=D.s;$('sk').style.display=s?'':'none';$('sk').innerHTML=(s||'').replace('🔥','{{ic:fire}}').replace('❄','{{ic:snow}}')}
 function close_(t){$('cl').innerHTML=D.c?'<div class=dn>{{ic:ok}} День закрыт — записан полностью</div><div class=m>Отмечен как полный. Вспомнишь ещё — просто напиши в чат.</div>':
 '<div><b>Всё записал за день?</b></div><div class=m>Отметка, что записано всё: без неё неполный день не отличить от полного.</div><button id=bt>{{ic:ok}} Всё записал</button>'+(t?'<div class=m style="margin-top:6px">'+T(t)+'</div>':'')}
-function draw(){D=J(W&&W.chatData);if(!D||D.v!=1)return;AN();const e=D.e,g=D.g,ov=e[0]>g[0];$('dl').textContent=D.dl;pill();
-$('hr').innerHTML='<div><div class=m>Ккал</div><div class=bg'+(ov?' style="color:var(--dg)"':'')+'>'+NU(e[0])+'<small>из '+g[0]+'</small></div>'+bar(e[0],g[0],'--br')+'</div><div><div class=m>Белок</div><div class=bg>'+NU(e[1])+'<small>из '+g[1]+'\u00a0г</small></div>'+bar(e[1],g[1],'--pr')+'</div>';
+function draw(){D=J(W&&W.chatData);if(!D||D.v!=1)return;AN();const e=D.e,g=D.g,ov=D.kc;$('dl').textContent=D.dl;pill();
+$('hr').innerHTML='<div><div class=m>Ккал</div><div class=bg'+(ov?' style="color:var('+ov+')"':'')+'>'+NU(e[0])+'<small>из '+g[0]+'</small></div>'+bar(e[0],g[0],'--br')+'</div><div><div class=m>Белок</div><div class=bg>'+NU(e[1])+'<small>из '+g[1]+'\u00a0г</small></div>'+bar(e[1],g[1],'--pr')+'</div>';
 $('ft').innerHTML='<i class=d style="background:var(--fa);margin-left:0"></i>Жир <b>'+e[2]+'</b>/'+g[2]+'<i class=d style="background:var(--ca)"></i>Углев. <b>'+e[3]+'</b>/'+g[3];
 const nt=(D.lo?['Записано '+e[0]+'\u00a0ккал — похоже, не всё попало в бота. Кинь текстом, что ещё ел.']:[]).concat(D.nt||[]);$('nt').style.display=nt.length?'':'none';$('nt').innerHTML=nt.map(x=>'<div>'+T(x)+'</div>').join('');close_()}
 document.addEventListener('click',ev=>{if(ev.target.id!='bt'||!W||!W.request||B||!D)return;const b=ev.target;B=1;b.disabled=true;b.textContent='Закрываю…';

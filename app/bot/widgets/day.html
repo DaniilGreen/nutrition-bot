@@ -30,7 +30,7 @@ d.e.forEach((x,i)=>{if(i<P*k||i>=P*k+k)return;if(x[10]!=g){g=x[10];if(g>=0){cons
 h+='<div class="e'+(x[10]>=0?' g':'')+(sel(x)?' on':'')+'" data-i='+i+' style="animation-delay:'+i*30+'ms"><span class=m>'+x[2]+'</span><span>'+x[3]+'</span>'+(pv(x)?'<b class=pv>'+Math.round(x[5]*RG/x[4]):'<b>'+(x[9]?'≈':'')+x[5])+'</b><small>'+(x[4]?(pv(x)?RG:x[4])+' г · ':'')+'Б'+x[6]+' Ж'+x[7]+' У'+x[8]+'</small></div>'});
 if(pn>1)h+='<div class=pg><span class=m>'+(P*k+1)+'–'+Math.min(d.e.length,P*k+k)+' из '+d.e.length+'</span><button class=nv data-p=-1'+(P?'':' style="visibility:hidden"')+'>‹</button><button class=nv data-p=1'+(P<pn-1?'':' style="visibility:hidden"')+'>›</button></div>';
 if(d.mo&&P==pn-1)h+='<div class=m style="padding:4px 0">Ещё '+d.mo+' — в приложении ↓</div>';
-$('bd').innerHTML='<div class=c>'+h+'</div><div class="c dy">'+d.dy.map((r,i)=>'<div><span>'+(nw&&i==3?'Углев.':L[i])+' · '+(f&&!i?NU(r[0]):r[0])+' / '+r[1]+'</span><b'+(!i&&r[0]>r[1]?' style="color:var(--dg)"':'')+'>'+r[2]+'%</b><div class=tk><i style="width:'+Math.max(0,Math.min(100,r[2]))+'%;background:var('+CL[i]+')"></i></div></div>').join('')+'</div>';
+$('bd').innerHTML='<div class=c>'+h+'</div><div class="c dy">'+d.dy.map((r,i)=>'<div><span>'+(nw&&i==3?'Углев.':L[i])+' · '+(f&&!i?NU(r[0]):r[0])+' / '+r[1]+'</span><b'+(!i&&d.kc?' style="color:var('+d.kc+')"':'')+'>'+r[2]+'%</b><div class=tk><i style="width:'+Math.max(0,Math.min(100,r[2]))+'%;background:var('+CL[i]+')"></i></div></div>').join('')+'</div>';
 const x=S&&d.e.find(sel),whole=S&&!S[1];
 const gw=x&&!whole&&x[4];
 $('rg').innerHTML=gw?'<div class=rg><span class=m>вес</span><button data-g=-1>−</button><b>'+RG+' г</b><button data-g=1>+</button><span class=m>≈ '+Math.round(x[5]*RG/x[4])+' ккал</span></div>':'';

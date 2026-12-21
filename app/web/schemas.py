@@ -17,6 +17,7 @@ from app.domain import energy
 from app.domain.body_scan import SEGMENTS, BodyScan, Change
 from app.domain.goals import ACTIVITY_FACTORS, TARGET_FACTORS, Goal, Remaining
 from app.domain.week import WeekBalance
+from app.domain.zones import Zones, week_tone, zones_json
 
 
 def goal_json(goal: Goal) -> dict[str, Any]:
@@ -96,9 +97,11 @@ def session_json(index: int, s: MealSession, tz: str) -> dict[str, Any]:
     }
 
 
-def remaining_json(rem: Remaining) -> dict[str, Any]:
-    """Верхняя панель Е (§6.2): крупно то, что ещё можно, а не что съедено."""
-    return {
+def remaining_json(rem: Remaining, z: Zones | None = None) -> dict[str, Any]:
+    """Верхняя панель Е (§6.2): крупно то, что ещё можно, а не что съедено. `z` — зоны дня
+    (D-106): цвет числа и шкала. Без них (ответы на правки) полей нет — аппка всё равно
+    перечитывает день, а старое правило «выше цели» у неё запасное."""
+    out = {
         "kcal": round(rem.consumed.kcal, 1),
         "protein_g": round(rem.consumed.protein, 1),
         "fat_g": round(rem.consumed.fat, 1),
@@ -108,6 +111,10 @@ def remaining_json(rem: Remaining) -> dict[str, Any]:
         "fat_left": rem.fat_left,
         "carb_left": rem.carb_left,
     }
+    if z is not None:  # D-106: цвет числа — по зоне дня, а не «больше цели на 1 ккал»
+        out["kcal_tone"] = z.tone(rem.consumed.kcal, rem.goal.daily_kcal)
+        out["kcal_zones"] = zones_json(z)
+    return out
 
 
 def logged_json(result: Any, tz: str) -> dict[str, Any]:
@@ -160,8 +167,9 @@ def product_json(p: Any, uses: int, usual_grams: float | None = None) -> dict[st
     }
 
 
-def week_json(w: WeekBalance) -> dict[str, Any]:
-    """Недельный баланс (§6.23)."""
+def week_json(w: WeekBalance, z: Zones | None = None) -> dict[str, Any]:
+    """Недельный баланс (§6.23). Зоны (D-106) — одни на неделю: поддержание — про тело, не
+    про план; цвет дня — по ним и по цели ТОГО дня (goal_history)."""
     return {
         "start": w.start.isoformat(),
         "end": w.end.isoformat(),
@@ -177,9 +185,15 @@ def week_json(w: WeekBalance) -> dict[str, Any]:
         "average_kcal": round(w.average_kcal),
         "days": [
             {"date": d.day.isoformat(), "kcal": None if d.kcal is None else round(d.kcal),
-             "over": d.over}
+             "over": d.over,
+             "tone": None if z is None or d.kcal is None else z.tone(d.kcal, d.goal_kcal)}
             for d in w.days
         ],
+        "zones": zones_json(z),
+        # Цвет недели по среднему вошедшему дню (D-106): «ok» — выше плана, но в зоне своей
+        # цели, герой — «сверх цели», не «перебор». zone — какая это зона словами.
+        "tone": week_tone(z, w),
+        "zone": None if z is None or not w.counted_days else z.zone(w.average_kcal),
         "remaining_days": w.remaining_days,
         "per_day_kcal": w.per_day_kcal,
         "floor_hit": w.floor_hit,

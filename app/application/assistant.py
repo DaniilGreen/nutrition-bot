@@ -14,7 +14,7 @@ from datetime import date, datetime
 from statistics import median
 from zoneinfo import ZoneInfo
 
-from app.application.body_scans import from_reading
+from app.application.body_scans import BodyScanService, from_reading
 from app.application.coach import LimitReached
 from app.application.dto import (
     Intent,
@@ -106,6 +106,8 @@ from app.domain.spend import month_limit_reached
 from app.domain.streak import Streak
 from app.domain.value_objects import Density, Macros, sum_macros
 from app.domain.week import WeekBalance
+from app.domain.zones import Zones
+from app.domain.zones import zones as day_zones
 
 # ponytail: подпись каталога → группы дублей (id). Одна запись на процесс: бот и API считают
 # каждый своё. Потолок — каталог, меняющийся на каждом запросе; тогда кэш бесполезен, но не вреден.
@@ -137,6 +139,8 @@ class Assistant:
         vision: VisionPort | None = None,
         spend: SpendRepo | None = None,
         month_limit_usd: float = 0.0,
+        *,
+        scans: BodyScanService | None = None,
     ) -> None:
         self._nlu = nlu
         self._products = products
@@ -150,6 +154,9 @@ class Assistant:
         # нет, поэтому лимит проверяется только в read_photo.
         self._spend = spend
         self._limit = month_limit_usd
+        # D-106: поддержание для зон дня — из замеров. Нет сервиса (тесты, старые вызовы) —
+        # зоны берут поддержание из цели.
+        self._scans = scans
 
     async def report_bug(self, user: User, note: str) -> None:
         """FR-26: сохранить багрепорт + контекст последних приёмов юзера (для дебага)."""
@@ -509,6 +516,16 @@ class Assistant:
 
     async def current_goal(self, user: User) -> Goal:
         return await self._stats.current_goal(user)
+
+    async def zones(self, user: User, goal: Goal | None = None) -> Zones | None:
+        """Зоны калорий дня (D-106): жиросжигание / поддержание / набор вокруг поддержания
+        человека. Один вход на все экраны бота и аппки — иначе у «Сегодня» и «Итогов» разные
+        границы. None — цели нет."""
+        goal = goal or await self.current_goal(user)
+        m = await self._scans.maintenance(user) if self._scans is not None else None
+        if m is None:
+            return day_zones(goal.daily_kcal, goal.target)
+        return day_zones(goal.daily_kcal, goal.target, m[0], m[1])
 
     async def history(self, user: User, limit: int = 10) -> History:
         meals = await self._meals.recent(user, limit)

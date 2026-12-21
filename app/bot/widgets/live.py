@@ -117,7 +117,8 @@ async def build(assistant: Assistant, user: User, now: datetime | None = None) -
     bmr = await scans.bmr(user) if scans is not None else None
     week = await assistant.week_balance(user, 0, bmr_kcal=bmr) if goal.daily_kcal > 0 else None
     data = today_data(stats, goal, weight, streak, now, start_h,
-                      foot=sanitize(user.ui_prefs)["foot_third"], week=week)
+                      foot=sanitize(user.ui_prefs)["foot_third"], week=week,
+                      zones=await assistant.zones(user, goal))
     return Built(day.isoformat(), data)
 
 

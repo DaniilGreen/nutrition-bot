@@ -19,6 +19,7 @@ from app.bot.ui.kit import e, n
 from app.domain.week import WeekBalance
 from app.domain.weight_change import kg as wkg
 from app.domain.weight_change import weight_change
+from app.domain.zones import OF, Zones, week_tone
 
 KCAL_PER_KG_FAT = 7700  # ккал в килограмме жировой ткани — перевод абстракции в физику
 
@@ -69,14 +70,25 @@ def over_note(d: DayContext) -> str:
     over = c.kcal - g.daily_kcal
     if over <= 0:
         return ""
-    grams_fat = round(over / KCAL_PER_KG_FAT * 1000)
+    calm = " Компенсировать не надо: завтра просто обычная цель."
+    # D-106: жир копится только сверх поддержания, а не сверх цели. На похудении +10 над целью —
+    # всё ещё дефицит, и «≈ 1 г жира» было бы враньём.
+    z = d.zones
+    zone = z.zone(c.kcal) if z is not None else None
+    if z is not None and z.target == "bulk":
+        return f"<p>+{n(over)} ккал сверх цели — на наборе это не страшно.</p>"
+    if z is not None and zone == "cut":
+        return (f"<p>+{n(over)} ккал сверх цели, но день всё ещё в зоне жиросжигания: "
+                f"до поддержания ещё {n(z.cut_below - c.kcal)} ккал.</p>")
+    if z is not None and zone == "maintain":
+        return (f"<p>+{n(over)} ккал сверх цели — день в зоне поддержания: вес на месте, "
+                f"жир не копится.{calm}</p>")
+    extra = c.kcal - z.maintain_kcal if z is not None else over
+    what = "сверх поддержания" if z is not None else "сверх цели"
+    grams_fat = round(extra / KCAL_PER_KG_FAT * 1000)
     week_ok = d.logged7 >= 5 and d.avg7_kcal <= g.daily_kcal
-    tail = (
-        " Неделя всё равно в дефиците — курс держится."
-        if week_ok
-        else " Компенсировать не надо: завтра просто обычная цель."
-    )
-    return f"<p>+{n(over)} ккал сверх цели ≈ {grams_fat} г жировой ткани.{tail}</p>"
+    tail = " Неделя всё равно в дефиците — курс держится." if week_ok else calm
+    return f"<p>+{n(extra)} ккал {what} ≈ {grams_fat} г жировой ткани.{tail}</p>"
 
 
 def advice(d: DayContext) -> str:
@@ -185,10 +197,12 @@ def week_balance(d: DayContext, *, sunday_summary: bool = True) -> str:
         return ""
     if w.verdict == "few_logs":
         return f"<p>🗓 Неделя: записано {w.logged_days} дн. — для баланса маловато.</p>"
+    tone = week_tone(d.zones, w)
     if w.today == w.end and sunday_summary:
-        verdict = "в плане ✅" if w.balance_kcal <= 0 else "перебор"
+        verdict = ("в плане ✅" if w.balance_kcal <= 0
+                   else _calm(d.zones, w) if tone == "ok" else "перебор")
         result = (f"<b>{_word(w.balance_kcal)}</b> ✅" if not w.balance_kcal
-                  else f"<b>{_word(w.balance_kcal)}</b>, {verdict}")
+                  else f"<b>{_word(w.balance_kcal, tone)}</b>, {verdict}")
         return (
             f"<p>🗓 <b>Неделя {w.start.day}–{w.end.day} {kit.MON[w.end.month - 1]}</b><br/>"
             f"Цель за {w.counted_days} дн. — {kit.k(w.week_goal_kcal)} · съедено "
@@ -201,13 +215,21 @@ def week_balance(d: DayContext, *, sunday_summary: bool = True) -> str:
         tail = "<br/>Неделю уже не догнать — ешь по обычной цели, с понедельника новая."
     elif w.per_day_kcal is not None:
         tail = f"<br/>До воскресенья по {kit.k(w.per_day_kcal)} — и неделя сойдётся."
-    return f"<p>🗓 <b>Неделя</b> · {_word(w.balance_kcal)}{tail}</p>"
+    return f"<p>🗓 <b>Неделя</b> · {_word(w.balance_kcal, tone)}{tail}</p>"
 
 
-def _word(balance: float) -> str:
+def _word(balance: float, tone: str | None = None) -> str:
     """Слово вместо знака: минус рядом с «в плане» читается как плохо. Тысячи — kit.k, как на
-    «📈 Неделе» (FR-48): одно число не должно выглядеть по-разному в двух местах."""
+    «📈 Неделе» (FR-48): одно число не должно выглядеть по-разному в двух местах.
+    `tone` — цвет недели по зонам (D-106): средний день в зоне своей цели — «сверх цели», не
+    «перебор»: +19 ккал за неделю на похудении жир не копят."""
     if not balance:
         return "ровно по плану"  # «в запасе 0 ккал» звучит как «запаса нет» — а он и не нужен
-    return (f"перебор {kit.k(balance)} ккал" if balance > 0
-            else f"в запасе {kit.k(abs(balance))} ккал")
+    if balance > 0:
+        return f"{'сверх цели' if tone == 'ok' else 'перебор'} {kit.k(balance)} ккал"
+    return f"в запасе {kit.k(abs(balance))} ккал"
+
+
+def _calm(z: Zones | None, w: WeekBalance) -> str:
+    """Итог недели выше плана, но средний день в зоне своей цели: какой именно."""
+    return f"в среднем зона {OF[z.zone(w.average_kcal)]}" if z is not None else "перебор"

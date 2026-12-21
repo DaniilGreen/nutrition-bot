@@ -257,9 +257,11 @@ class Container:
         meal_service = MealService(products, meals, self.clock)
         weight_service = WeightService(weights, self.clock)
         stats_service = StatsService(meals, users, self.settings.default_goal(), self.clock)
+        # D-106: зонам дня нужно поддержание из замеров — тот же сервис, что у «Итогов».
+        scans = BodyScanService(SqlBodyScanRepo(session), users, weights, stats_service, self.clock)
         assistant = Assistant(
             self.nlu, products, meal_service, weight_service, stats_service,
             self.stt, bugs, self.vision,
-            SqlSpendRepo(session), self.settings.ai_month_limit_usd,
+            SqlSpendRepo(session), self.settings.ai_month_limit_usd, scans=scans,
         )
         return assistant, users

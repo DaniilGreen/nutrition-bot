@@ -59,7 +59,7 @@ def _sweep(now: float) -> None:
 
 async def _day(assistant: Assistant, user: User, days_ago: int, undo: bool) -> str:
     rem, dv = await assistant.day_card(user, days_ago)
-    return day_data(dv, rem, undo=int(undo))
+    return day_data(dv, rem, undo=int(undo), zones=await assistant.zones(user, rem.goal))
 
 
 async def show(bot: Bot, chat_id: int, user: User, assistant: Assistant) -> bool:

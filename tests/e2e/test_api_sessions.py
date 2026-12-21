@@ -105,7 +105,9 @@ async def test_сохранить_приём_пищи_набором(client, fak
     assert r.status_code == 200, body
     assert body["kind"] == "set_saved" and body["name"] == "бургер"
     assert body["meal"]["id"] not in ids and sorted(body["merged_ids"]) == ids
-    assert body["totals"] == before  # остаток дня тот же
+    # остаток дня тот же; зоны (MA-INV-90) — только у дня, ответ записи их не несёт
+    assert body["totals"] == {k: v for k, v in before.items() if not k.startswith("kcal_z")
+                              and k != "kcal_tone"}
     assert [i["name"] for i in body["meal"]["items"]] == ["сыр", "сыр", "лаваш", "помидор",
                                                          "курица"]
     assert [m["id"] for m in day["meals"]] == [body["meal"]["id"]]

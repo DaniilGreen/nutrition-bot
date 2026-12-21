@@ -34,6 +34,7 @@ from app.bot.ui.kit import e, em, n, pct, tg_time, verdict
 from app.domain.goals import Goal, Remaining
 from app.domain.value_objects import Macros
 from app.domain.week import WeekBalance
+from app.domain.zones import NAMES, Zones, week_tone
 
 
 def _short(name: str, limit: int = 16) -> str:
@@ -176,13 +177,14 @@ class WeekView:
     hero_html: str  # то же для rich — как было (курсив у «записано»)
     days: list[date]
     goals: list[float]  # цель ккал каждого дня (goal_history у календарной недели)
-    cells: list[str]  # none / ok / low / over — правила баланса (§6.23)
+    cells: list[str]  # none / ok / low / warn / over — правила баланса (§6.23), цвет — зоны (D-106)
     cap: str
     avg_label: str
     avg: Macros
     goal: Goal  # ккал — средняя цель вошедших дней
     tail: str
-    over: bool = False  # неделя в перебор (герой — `--warn`, как «Перебор за неделю» в аппке)
+    over: bool = False  # неделя в перебор, и средний день не в зоне своей цели (D-106)
+    zones: Zones | None = None  # зоны калорий (D-106): полосы фоном на картинке недели
 
 
 def week(d: DayContext) -> str:
@@ -213,15 +215,20 @@ def _week_calendar(d: DayContext, w: WeekBalance) -> WeekView:
     # Сегодня, не вошедшее в баланс, не судим (D-29): утром оно «недобор» по определению.
     cells = [
         "none" if x.day > w.today or (x.day == w.today and not x.over)
-        else _cell(x.kcal, x.goal_kcal, over=x.over)
+        else _cell(x.kcal, x.goal_kcal, over=x.over, zones=d.zones)
         for x in w.days
     ]
     counted = [x.day for x in w.days if x.kcal is not None and (x.day < w.today or x.over)]
     a = _avg(d, counted)
     a = Macros(w.average_kcal, a.protein, a.fat, a.carb)  # ккал — число аппки (average_kcal)
     # Слово вместо знака (как в аппке): минус рядом с «в плане» читается как плохо.
+    # Выше плана, но средний день в зоне своей цели (D-106) — «сверх цели», не «перебор».
+    calm = w.balance_kcal > 0 and week_tone(d.zones, w) == "ok"
     if not w.balance_kcal:
         word, badge = "ровно по плану", ""
+    elif calm and d.zones is not None:
+        word = f"сверх цели {kit.k(w.balance_kcal)} ккал"
+        badge = f"{NAMES[d.zones.zone(w.average_kcal)]} ✅ · "  # как бейдж аппки
     else:
         word = (f"{kit.k(-w.balance_kcal)} ккал в запасе" if w.balance_kcal < 0
                 else f"перебор {kit.k(w.balance_kcal)} ккал")
@@ -229,14 +236,16 @@ def _week_calendar(d: DayContext, w: WeekBalance) -> WeekView:
     m = w.past_days  # с регистрации — то же число у аппки (AC-230)
     days_word = kit.plural(m, "прошедшего дня", "прошедших дней", "прошедших дней")
     logged = f"записано {w.past_logged_days} из {m} {days_word}"
-    hero = f"<h2>{word}</h2><p>{badge}<i>{logged}</i></p>"
+    # Зона — своей строкой: «жиросжигание ✅ · записано …» шире пузыря (SAFE).
+    lead = badge.removesuffix(" · ") + "<br>" if calm else badge
+    hero = f"<h2>{word}</h2><p>{lead}<i>{logged}</i></p>"
     # Цель ккал — средняя цель ТЕХ ЖЕ дней (goal_history): сменил цель в среду — понедельник
     # сравнивается со своей, а не с сегодняшней. Тогда % бара = съедено / цель за N дн.
     g = replace(d.goal, daily_kcal=w.week_goal_kcal / w.counted_days)
     return WeekView(_span(w.start, w.end), word, badge + logged, hero,
                     [x.day for x in w.days], [x.goal_kcal for x in w.days], cells, "Пн → Вс",
                     f"В среднем за {w.counted_days} дн.", a, g, _week_tail(w),
-                    over=w.balance_kcal > 0)
+                    over=w.balance_kcal > 0 and not calm, zones=d.zones)
 
 
 def _week_rolling(d: DayContext, *, few: WeekBalance | None) -> WeekView | str:
@@ -252,8 +261,9 @@ def _week_rolling(d: DayContext, *, few: WeekBalance | None) -> WeekView | str:
         return ("<h3>📈 Неделя</h3>"
                 "<p>За прошлые дни записей нет.<br>Среднее появится завтра.</p>")
     # ponytail: цель — текущая; истории целей за прошлую неделю тут нет (D-39 «чем плохо»).
-    cells = [_cell(kc, g, over=g > 0 and kc > g) if (day, kc) in past else "none"
-             for day, kc in before] + ["over" if today_in else "none"]
+    cells = [_cell(kc, g, over=g > 0 and kc > g, zones=d.zones) if (day, kc) in past else "none"
+             for day, kc in before]
+    cells.append(_cell(kc_today, g, over=True, zones=d.zones) if today_in else "none")
     a = _avg(d, used)
     logged, m = sum(1 for _, kc in past if kc > 0), len(past)
     word = f"{kit.k(a.kcal)} ккал в день"
@@ -264,7 +274,8 @@ def _week_rolling(d: DayContext, *, few: WeekBalance | None) -> WeekView | str:
     return WeekView(_span(d.days[0][0], today), word, f"цель {kit.k(g)} · {sub}", hero,
                     [day for day, _ in d.days], [g] * len(d.days), cells,
                     f"{kit.WD[d.days[0][0].weekday()]} → сегодня",
-                    f"В среднем за {len(used)} дн. · {_span(used[0], used[-1])}", a, d.goal, tail)
+                    f"В среднем за {len(used)} дн. · {_span(used[0], used[-1])}", a, d.goal, tail,
+                    zones=d.zones)
 
 
 def _week_body(v: WeekView) -> str:
@@ -274,7 +285,7 @@ def _week_body(v: WeekView) -> str:
     return (
         f"<h3>📈 Неделя · {v.title}</h3>"
         + v.hero_html
-        + "<p>" + "".join(em(*_seg_for(c)) for c in v.cells) + "</p>"
+        + "<p>" + "".join(em(*_week_seg(c)) for c in v.cells) + "</p>"
         + f"<p><i>{v.cap} · в цели {hit} из {logged}</i></p>"
         + f"<hr/><p><b>{v.avg_label}</b></p>"
         + blocks.macro_block("Ккал", a.kcal, g.daily_kcal)
@@ -291,12 +302,19 @@ def week_hits(v: WeekView) -> tuple[int, int]:
     return sum(c == "ok" for c in v.cells), sum(c != "none" for c in v.cells)
 
 
-def _cell(kcal: float | None, goal: float, *, over: bool) -> str:
-    """Клетка полосы — правила баланса и столбиков аппки, НЕ коридор /streak (FR-48):
-    красный — выше СВОЕЙ цели дня, жёлтый — ниже половины, иначе зелёный; пусто — нет записей."""
+def _cell(kcal: float | None, goal: float, *, over: bool, zones: Zones | None = None) -> str:
+    """Клетка полосы — правила баланса и столбиков аппки, НЕ коридор /streak (FR-48).
+
+    Цвет — по зоне дня (D-106): `over` — набор при цели не набор, `warn` — поддержание при
+    похудении; выше цели, но в зоне своей цели — зелёный. `low` — меньше половины цели (похоже,
+    записано не всё). Пусто — нет записей. Без зон — прежнее «выше СВОЕЙ цели дня — красный»."""
     if not kcal:
         return "none"
-    if over:
+    if zones is not None:
+        tone = zones.tone(kcal, goal)
+        if tone != "ok":
+            return tone
+    elif over:
         return "over"
     return "low" if kcal < 0.5 * goal else "ok"
 
@@ -671,6 +689,14 @@ def _day_title(dv: DayView) -> str:
     label_ = "Сегодня" if dv.days_ago == 0 else "Вчера" if dv.days_ago == 1 else ""
     ds = f"{dv.day.day} {kit.MON[dv.day.month - 1]}"
     return f"{label_}, {ds}" if label_ else ds
+
+
+def _week_seg(cell: str) -> tuple[str, str]:
+    """Сегмент полосы недели (D-106): жёлтый здесь — зона поддержания, поэтому недописанный
+    день (`low`) — пустым сегментом. Хитмап месяца (`_seg_for`) живёт по коридору /streak."""
+    if cell == "warn":
+        return kit.SEG_LOW, "🟨"
+    return _seg_for("none" if cell == "low" else cell)
 
 
 def _seg_for(status: str) -> tuple[str, str]:

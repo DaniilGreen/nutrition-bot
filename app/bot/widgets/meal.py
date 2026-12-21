@@ -91,7 +91,8 @@ async def _card(
                      head="Запись" if opened else head,
                      rows=sanitize(user.ui_prefs)["card_macros"] == "list",
                      # кнопки — в самой карточке (D-82): «Повторить», «📌» — те же callback_data
-                     kb=None if deleted else widget_buttons(meal_widget_keyboard(meal, sess)))
+                     kb=None if deleted else widget_buttons(meal_widget_keyboard(meal, sess)),
+                     zones=await assistant.zones(user, left.goal))
     return data, sess
 
 

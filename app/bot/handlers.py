@@ -3560,7 +3560,7 @@ async def _redraw_day(
     png = None  # FR-51: день-картинка листается и правится той же картинкой
     if _is_photo(message) and shots.enabled(user):
         try:
-            png = await shots.day(dv, rem)
+            png = await shots.day(dv, rem, await assistant.zones(user, rem.goal))
         except Exception as exc:  # noqa: BLE001
             logger.warning("shot: день не нарисовался (%s)", exc)
     await _day_send(lambda html: _rich_edit(message, html, kb, png=png), dv, rem, repeat, note)
@@ -3757,7 +3757,8 @@ async def _show_history(message: Message, app_user: User, assistant: Assistant) 
         return
     rem, dv = await assistant.day_card(app_user)  # день + стрелки ← →
     kb = day_nav_keyboard(dv.days_ago, dv.meals, dv.timezone, day=dv.day)
-    if await _shot(message, app_user, lambda: shots.day(dv, rem), kb):  # FR-51
+    zones = await assistant.zones(app_user, rem.goal)  # D-106: % ккал — по зоне дня
+    if await _shot(message, app_user, lambda: shots.day(dv, rem, zones), kb):  # FR-51
         return
     await _day_send(lambda html: _rich(message, html, kb), dv, rem)
 

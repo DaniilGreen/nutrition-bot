@@ -22,7 +22,7 @@ footer{font-size:13px;color:var(--m);margin-top:10px}footer:empty{display:none}
 <script>
 {{boot}}const W=TW,$=i=>document.getElementById(i),J=s=>{try{return JSON.parse(s)}catch(e){return null}},
 T=s=>(s+'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';'),N=n=>(n+'').replace(/\B(?=(\d{3})+(?!\d))/g,'\u202f'),
-CL=['--nu','--ok','--wa','--dg'],WD=['не записан','в цели','меньше половины цели','перебор'];
+CL=['--nu','--ok','--nu','--dg','--wa'],WD=['не записан','в цели','меньше половины цели','зона набора','зона поддержания'];
 let D=null,M=0,S=-1;
 function chart(){AN();const c=D.c,g=M?D.g[1]:0,v=c.map(x=>M?x[3]:x[2]),gl=c.map(x=>M?g:x[6]),mx=Math.max(...v,...gl)*1.08||1,Y=x=>(104-x/mx*98).toFixed(1),w=40;
 $('sv').innerHTML=c.map((x,i)=>{const h=104-Y(v[i]);return(x[8]?'':'<rect data-i='+i+' x='+(i*w+6)+' y='+Y(v[i])+' width=28 height='+Math.max(h,v[i]?2:0)+' rx=5 fill="var('+(M?'--pr':CL[x[1]])+')"'+' />')+

@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from app.application.results import DayView, Remaining
     from app.bot.ui.context import DayContext
     from app.domain.streak import Streak
+    from app.domain.zones import Zones
 
 logger = logging.getLogger(__name__)
 
@@ -177,9 +178,12 @@ def today_svg(d: dict[str, Any]) -> str:
     x1, x2 = P + 14, P + 14 + 156 + 22
     body.append(card(y0, 196))
     over_k, over_p = left[0] < 0, left[1] < 0
+    tone = _tone(d, over_k)
+    # D-106: выше цели, но в зоне своей цели — не «перебор»: число белое, слово спокойное
+    label = ("Сверх цели" if tone == "ok" else "Перебор ккал") if over_k else "Осталось ккал"
     body += [
-        t(x1, y0 + 26, "Перебор ккал" if over_k else "Осталось ккал", 13, M),
-        t(x1, y0 + 76, num(abs(left[0])), 48, DG if over_k else T, bold=True),
+        t(x1, y0 + 26, label, 13, M),
+        t(x1, y0 + 76, num(abs(left[0])), 48, _TONE[tone], bold=True),
         bar(x1, y0 + 92, colw, [(e[0] / g[0] if g[0] else 0, KC, 1)]),
         t(x1, y0 + 116, f"{e[0]} из {g[0]}", 13, M),
         t(x2, y0 + 26, "Перебор белка" if over_p else "Осталось белка", 13, M),
@@ -263,14 +267,15 @@ def meal_svg(d: dict[str, Any]) -> str:
                         ' fill="#fff" fill-opacity="0.07"/>')
     y1 = y0 + rh * len(items) + 10 + 10
     if d.get("dy"):
-        y1 = grid(body, y1, d["dy"], k)
+        y1 = grid(body, y1, d["dy"], k, tone=_tone(d, d["dy"][0][0] > d["dy"][0][1]))
     return doc(body, y1 + 14)
 
 
-def grid(body: list[str], y1: float, dy: list[list[float]], part: list[float] | None = None
-         ) -> float:
+def grid(body: list[str], y1: float, dy: list[list[float]], part: list[float] | None = None,
+         tone: str | None = None) -> float:
     """Карточка дня 2×2: Ккал/Белок/Жир/Углеводы «съедено / цель» с баром. `part` — доля этой
-    записи: её кусок бара бледнее. → низ карточки."""
+    записи: её кусок бара бледнее. `tone` — цвет % ккал по зоне дня (D-106, `_tone`); нет —
+    прежнее «выше цели — красный». → низ карточки."""
     body.append(card(y1, 2 * 74 + 16))
     colw = (W - 2 * P - 28 - 22) / 2
     for i, (c, goal, pct) in enumerate(dy[:4]):
@@ -281,8 +286,9 @@ def grid(body: list[str], y1: float, dy: list[list[float]], part: list[float] | 
         done = c / goal - this if goal else 0
         over = goal and c > goal
         body += [t(x, y + 14, label, 13, M),
-                 t(x + colw, y + 14, f"{pct}%", 13, DG if over and i == 0 else T, bold=True,
-                   anchor="end"),
+                 t(x + colw, y + 14, f"{pct}%", 13,
+                   (_TONE.get(tone, T) if tone else DG if over else T) if i == 0 else T,
+                   bold=True, anchor="end"),
                  spans(x, y + 40, [(num(c), 19, T, True), (f" / {num(goal)}", 19, M, False)]),
                  bar(x, y + 52, colw, [(done, color, 1), (this, color, 0.55)])]
     return y1 + 2 * 74 + 16
@@ -314,17 +320,82 @@ def _macros(e: list[float]) -> list[tuple[str, float, str, bool]]:
             (num(e[2]), 14, T, True), ("  ·  У ", 14, M, False), (num(e[3]), 14, T, True)]
 
 
+_TONE = {"ok": T, "warn": WA, "over": DG}
+_NAME = {"cut": "жиросжигание", "maintain": "поддержание", "bulk": "набор"}  # = zones.NAMES
+_OF = {"cut": "жиросжигания", "maintain": "поддержания", "bulk": "набора"}
+
+
+def _tone(d: dict[str, Any], over: bool) -> str:
+    """Цвет дня из `zn` или `kc` (D-106, `widgets.zone_field`); нет зон — прежнее «выше цели»."""
+    zn = d.get("zn")
+    if zn and len(zn) > 4:
+        return str(zn[4])
+    if "kc" in d:
+        return {"--wa": "warn", "--dg": "over"}.get(str(d["kc"]), "ok")
+    return "over" if over else "ok"
+
+
+def _zone(kcal: float, zn: list[Any]) -> str:
+    return "cut" if kcal < zn[0] else "bulk" if kcal > zn[1] else "maintain"
+
+
+def _band_colors(target: object) -> dict[str, str]:
+    """Цвет зоны фоном: своя зона цели — зелёная; поддержание при похудении — жёлтое; набор,
+    когда цель не набор, — красный; остальное нейтральное."""
+    own = target if target in _NAME else "maintain"
+    return {"cut": OK if own == "cut" else KC,
+            "maintain": OK if own == "maintain" else WA if own == "cut" else KC,
+            "bulk": OK if own == "bulk" else DG}
+
+
+def zone_strip(body: list[str], y: float, kcal: float, goal: float, zn: list[Any]) -> float:
+    """Шкала зон дня (D-106): жиросжигание / поддержание / набор, риска цели и точка «съедено».
+    Цвета зон приглушены, яркая только точка. `zn` = [ниже, выше, поддержание, цель, цвет].
+    → y под подписью."""
+    lo_k, hi_k, maint, target, tone = zn[:5]
+    x0, w = P, W - 2 * P
+    a = max(0.0, min(maint * 0.6, kcal * 0.95, goal * 0.9))
+    b = max(maint * 1.3, kcal * 1.05, goal * 1.1)
+
+    def X(v: float) -> float:
+        return x0 + (min(max(v, a), b) - a) / (b - a) * w
+
+    colors = _band_colors(target)
+    xs = [x0, X(lo_k), X(hi_k), x0 + w]
+    for i, key in enumerate(("cut", "maintain", "bulk")):
+        if xs[i + 1] - xs[i] > 0.5:
+            body.append(f'<rect x="{xs[i]:.1f}" y="{y:.1f}" width="{xs[i + 1] - xs[i]:.1f}"'
+                        f' height="8" fill="{colors[key]}" fill-opacity="0.45"/>')
+    for v in (lo_k, hi_k):  # стыки зон — тёмным зазором
+        body.append(f'<rect x="{X(v) - 1:.1f}" y="{y:.1f}" width="2" height="8" fill="#000"'
+                    ' fill-opacity="0.5"/>')
+    body.append(f'<rect x="{X(goal) - 1:.1f}" y="{y - 5:.1f}" width="2" height="18" rx="1"'
+                ' fill="#fff" fill-opacity="0.7"/>')
+    body.append(f'<circle cx="{X(kcal):.1f}" cy="{y + 4:.1f}" r="7" fill="{_TONE.get(tone, T)}"'
+                ' stroke="#1b1e22" stroke-width="2.5"/>')
+    ly = y + 30
+    zone = _zone(kcal, zn)
+    body.append(spans(x0, ly, [("зона " + _OF[zone], 14, OK if tone == "ok" else _TONE[tone],
+                                True),
+                               (f"  ·  поддержание {num(lo_k)}–{num(hi_k)}", 13, M, False)]))
+    return ly
+
+
 def evening_svg(d: dict[str, Any]) -> str:
     """«🌙 Итог дня»: съедено к цели, КБЖУ дня, строки итога (перебор, белок, неделя, якорь)."""
     e, g = d["e"], d["g"]
     body = [header("Итог дня", d["dl"])]
     if d.get("s"):
         body.append(pill(W - P, 20, str(d["s"]))[0])
-    over = e[0] > g[0]
-    body.append(spans(P, 104, [(num(e[0]), 58, DG if over else T, True),
+    zn = d.get("zn")
+    tone = _tone(d, e[0] > g[0])
+    body.append(spans(P, 104, [(num(e[0]), 58, _TONE.get(tone, T), True),
                                (f" из {num(g[0])} ккал", 18, M, False)]))
+    y = 126
+    if zn:
+        y = zone_strip(body, y + 4, e[0], g[0], zn) + 14
     dy = [[e[i], g[i], round(e[i] / g[i] * 100) if g[i] else 0] for i in range(4)]
-    y = grid(body, 126, dy) + 30
+    y = grid(body, y, dy, tone=tone) + 30
     notes = list(d.get("nt") or [])
     if d.get("lo"):
         notes.insert(0, "Записано меньше 40 % цели — похоже, не всё попало в бота.")
@@ -337,7 +408,7 @@ def day_svg(d: dict[str, Any]) -> str:
     """«🗒 История»: день к цели и записи по времени, приёмы пищи — группой (без 🗑 и стрелок:
     они — клавиатурой под картинкой)."""
     body = [header(plain(d["t"]), "")]
-    y = grid(body, 52, d["dy"]) + 34
+    y = grid(body, 52, d["dy"], tone=_tone(d, d["dy"][0][0] > d["dy"][0][1])) + 34
     rows, groups = d.get("e") or [], d.get("g") or []
     if not rows:
         body.append(t(P, y, "В этот день записей нет", 15, M))
@@ -395,21 +466,44 @@ def card_svg(d: dict[str, Any]) -> str:
     return doc(body, y - 6)
 
 
-_CELLS = {1: OK, 2: WA, 3: DG}
+# Клетка недели (widgets._CELL) → цвет столбика: в зоне своей цели — зелёный, меньше половины
+# цели (похоже, записано не всё) — нейтральный, поддержание при похудении — жёлтый, набор — красный.
+_CELLS = {1: OK, 2: KC, 3: DG, 4: WA}
+_SOURCE = {"energy": "реальный расход", "scan": "по замеру InBody", "goal": "из цели"}
 
 
 def week_svg(d: dict[str, Any]) -> str:
-    """«📈 Неделя»: столбики калорий к цели, день, средние — без вкладок и стрелок."""
+    """«📈 Неделя»: столбики калорий на фоне зон (D-106), пунктир цели, день, средние — без
+    вкладок и стрелок. Зоны — полосы: жиросжигание / поддержание / набор; столбик — цветом
+    зоны, где закончился день, а не «выше цели на 1 ккал — красный»."""
     body = [header("Неделя", d["t"]),
             t(P, 84, fit(str(d["h"]), 32, W - 2 * P, True), 32, T, bold=True)]
     days = d["c"]
+    zn = d.get("zn")
     y0 = 104
     hit, judged = d.get("k") or [0, 0]
-    body += [card(y0, 250), t(P + 16, y0 + 28, "Калории", 14, M, bold=True),
+    ch_h = 250 + (44 if zn else 0)
+    body += [card(y0, ch_h), t(P + 16, y0 + 28, "Калории", 14, M, bold=True),
              t(W - P - 16, y0 + 28, f"в цели {hit} из {judged}", 14, M, anchor="end")]
     top = max([c[2] for c in days] + [c[6] for c in days] + [1]) * 1.08
+    if zn:
+        top = max(top, zn[1] * 1.12)  # зона набора видна полосой, даже если до неё далеко
     cx0, cw, ch, base = P + 16, (W - 2 * P - 32) / 7, 110.0, y0 + 160
-    gy = base - d["g"][0] / top * ch
+    x_end = W - P - 16
+
+    def Y(v: float) -> float:
+        return base - min(max(v, 0.0), top) / top * ch
+
+    if zn:
+        colors = _band_colors(zn[3])
+        edges = [0.0, zn[0], zn[1], top]
+        for i, key in enumerate(("cut", "maintain", "bulk")):
+            y_hi, y_lo = Y(edges[i + 1]), Y(edges[i])
+            if y_lo - y_hi > 0.5:
+                body.append(f'<rect x="{cx0 - 6}" y="{y_hi:.1f}" width="{x_end - cx0 + 12}"'
+                            f' height="{y_lo - y_hi:.1f}" fill="{colors[key]}"'
+                            f' fill-opacity="{0.10 if key == "cut" else 0.20}"/>')
+    gy = Y(d["g"][0])
     for i, c in enumerate(days):
         x = cx0 + i * cw + (cw - 28) / 2
         if c[2] > 0:
@@ -418,7 +512,7 @@ def week_svg(d: dict[str, Any]) -> str:
                         f' fill="{_CELLS.get(c[1], KC)}"/>')
         body.append(t(cx0 + i * cw + cw / 2, base + 22, c[0], 13, T if c[7] else M,
                       bold=bool(c[7]), anchor="middle"))
-    body.append(f'<line x1="{cx0}" y1="{gy:.1f}" x2="{W - P - 16}" y2="{gy:.1f}" stroke="#fff"'
+    body.append(f'<line x1="{cx0}" y1="{gy:.1f}" x2="{x_end}" y2="{gy:.1f}" stroke="#fff"'
                 ' stroke-opacity="0.45" stroke-dasharray="5 4" stroke-width="1"/>')
     shown = [c for c in days if not c[8] and c[2] > 0]
     if shown:
@@ -426,10 +520,23 @@ def week_svg(d: dict[str, Any]) -> str:
         body.append(spans(P + 16, base + 50, [
             (c[0], 15, T, True), (f"  ·  {num(c[2])} из {num(c[6])} ккал", 15, T, False)]))
         tail = [(f"Б {c[3]}  ·  Ж {c[4]}  ·  У {c[5]}", 14, M, False)]
-        if c[1] == 3:
+        if zn:  # зона дня словами, цветом его столбика
+            word = _NAME[_zone(c[2], zn)]
+            tail.append((f"  ·  {word}", 14, {3: DG, 4: WA}.get(c[1], OK), True))
+        elif c[1] == 3:
             tail.append(("  ·  перебор", 14, DG, False))
         body.append(spans(P + 16, base + 70, tail))
-    y1 = y0 + 250 + 10
+    if zn:
+        ly = base + 98
+        x = P + 16
+        for color, word in ((colors[k], _NAME[k]) for k in ("cut", "maintain", "bulk")):
+            body += [f'<rect x="{x}" y="{ly - 9}" width="10" height="10" rx="2" fill="{color}"'
+                     ' fill-opacity="0.75"/>', t(x + 15, ly, word, 13, M)]
+            x += 15 + tw(word, 13) + 16
+        src = _SOURCE.get(str(zn[4]) if len(zn) > 4 else "", "")
+        line = f"поддержание {num(zn[0])}–{num(zn[1])}" + (f" · {src}" if src else "")
+        body.append(t(P + 16, ly + 20, fit(line, 13, W - 2 * P - 32), 13, M))
+    y1 = y0 + ch_h + 10
     a, g = d["a"], d["g"]
     body += [card(y1, 106), t(P + 16, y1 + 26, str(d.get("al", "")), 14, M)]
     colw = (W - 2 * P - 32) / 4
@@ -532,7 +639,8 @@ async def meal(assistant: Assistant, user: User, item: Meal, *, left: Remaining 
     sess = await assistant.session_of(user, item.id) if item.id is not None else None
     many = sess is not None and len(sess.meals) > 1
     ss = sum(m.totals.kcal for m in sess.meals) if many and sess else None
-    data = meal_data(item, left, user.timezone, session_kcal=ss, head=head)
+    data = meal_data(item, left, user.timezone, session_kcal=ss, head=head,
+                     zones=await assistant.zones(user, left.goal))
     return await _draw(meal_svg(json.loads(data)) if data else None)
 
 
@@ -559,10 +667,10 @@ async def evening(ctx: DayContext, day: date, streak: Streak | None) -> bytes | 
     return await _draw(evening_svg(json.loads(evening_data(ctx, day, streak))))
 
 
-async def day(dv: DayView, rem: Remaining) -> bytes | None:
+async def day(dv: DayView, rem: Remaining, zones: Zones | None = None) -> bytes | None:
     from app.bot.ui.widgets import day_data
 
-    return await _draw(day_svg(json.loads(day_data(dv, rem))))
+    return await _draw(day_svg(json.loads(day_data(dv, rem, zones=zones))))
 
 
 async def scan(check: Any, tz: str) -> bytes | None:

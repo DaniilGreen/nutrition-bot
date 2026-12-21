@@ -27,6 +27,7 @@ from app.domain.prefs import day_start
 from app.domain.timeframe import local_date
 from app.domain.value_objects import Macros
 from app.domain.week import WeekBalance
+from app.domain.zones import Zones
 
 
 @dataclass
@@ -48,6 +49,9 @@ class DayContext:
     # только вошедшие дни, а `week7` делит на все дни с записями, включая неполный сегодня.
     macros7: list[tuple[date, Macros]] = field(default_factory=list)
     first_day: date | None = None  # день регистрации у человека: «из M прошедших» — с него
+    # Зоны калорий (D-106): жиросжигание / поддержание / набор. None — цели нет; цвет дня по
+    # ним, а не «выше цели на 1 ккал».
+    zones: Zones | None = None
 
     @property
     def items(self) -> list[MealItem]:
@@ -157,6 +161,7 @@ async def gather(assistant: Assistant, user: User, scans: object | None = None) 
         ),
         macros7=[(d, m) for d, m, _ in rows],
         first_day=first_day,
+        zones=await assistant.zones(user, goal),
     )
 
 

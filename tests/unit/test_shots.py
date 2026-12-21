@@ -160,7 +160,8 @@ async def test_день_листается_той_же_картинкой(monkey
         return b"PNG"
 
     async def day_card(user: object, days_ago: int) -> tuple[object, object]:
-        return "rem", SimpleNamespace(days_ago=days_ago, meals=[], timezone="UTC", day=None)
+        return SimpleNamespace(goal=None), SimpleNamespace(days_ago=days_ago, meals=[],
+                                                           timezone="UTC", day=None)
 
     monkeypatch.setattr(handlers.shots, "enabled", lambda u: True)
     monkeypatch.setattr(handlers.shots, "day", png)
@@ -169,7 +170,11 @@ async def test_день_листается_той_же_картинкой(monkey
     monkeypatch.setattr(handlers.screens, "day", lambda *a, **k: "RICH")
     msg = AsyncMock()
     msg.photo = [SimpleNamespace(file_id="x")]
-    await handlers._redraw_day(msg, SimpleNamespace(), SimpleNamespace(day_card=day_card), 1, False)
+    async def zones(user: object, goal: object = None) -> None:
+        return None
+
+    await handlers._redraw_day(msg, SimpleNamespace(), SimpleNamespace(day_card=day_card,
+                                                                       zones=zones), 1, False)
     call = msg.edit_media.call_args
     assert call.args[0].media.data == b"PNG" and call.kwargs["reply_markup"] == "KB"
     assert not msg.edit_text.called

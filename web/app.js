@@ -1012,15 +1012,40 @@
       rows + '</div></div>' + weekStrip(d) + heroFoot(d) + '</section>';
   }
 
+  /* D-106: цвет числа — по зоне дня от сервера. Перебор цели в пределах своей
+     зоны (на похудении +10 ккал — всё ещё дефицит) не красим; жёлтый —
+     поддержание при цели похудеть, красный — набор при цели не набирать.
+     Старый ответ без kcal_tone — прежнее правило «больше цели». */
+  function toneColor(t) {
+    var tone = t.kcal_tone || (t.kcal_left < 0 ? 'over' : 'ok');
+    return tone === 'over' ? ';color:var(--danger)' : tone === 'warn' ? ';color:var(--warn)' : '';
+  }
+
+  var ZONE_OF = { cut: 'жиросжигания', maintain: 'поддержания', bulk: 'набора' };
+
+  /* Выше цели, но в зоне своей цели — не «перебор» (D-106): слово спокойное. */
+  function overWord(t, a, b) {
+    return t.kcal_zones && t.kcal_tone === 'ok' ? a : b;
+  }
+
+  /* Перебор цели — словами, в какой он зоне: «сверх цели 40 · зона жиросжигания». */
+  function zoneWord(t) {
+    var z = t.kcal_zones;
+    if (!z || t.kcal_left >= 0) return '';
+    var k = t.kcal < z.cut_below ? 'cut' : t.kcal > z.bulk_above ? 'bulk' : 'maintain';
+    return ' · зона ' + ZONE_OF[k];
+  }
+
   /* Минимум: только остаток калорий, белок уходит в подпись. */
   function heroKcal(d) {
     var t = d.totals, g = d.goal, over = t.kcal_left < 0;
     return '<section class="card">' +
       '<div class="num big" style="font-size:var(--f-hero);font-weight:700;' +
-      'letter-spacing:-1.5px;line-height:1' + (over ? ';color:var(--danger)' : '') + '">' +
+      'letter-spacing:-1.5px;line-height:1' + toneColor(t) + '">' +
       n(Math.abs(t.kcal_left)) + '</div>' +
       '<div class="cap" style="margin-top:3px">' +
-      (over ? 'ккал перебор' : 'ккал осталось') + ' · белка ещё ' +
+      (over ? overWord(t, 'ккал сверх цели', 'ккал перебор') : 'ккал осталось') + zoneWord(t) +
+      ' · белка ещё ' +
       n(Math.max(0, t.protein_left)) + ' г</div>' +
       '<div class="track"><i style="width:' + pct(t.kcal, g.kcal) + '%"></i></div>' +
       weekLine(d) +
@@ -1063,8 +1088,9 @@
       '<section class="card">' +
         '<div class="hero">' +
           '<div>' +
-            '<div class="lbl">' + (over ? 'Перебор ккал' : 'Осталось ккал') + '</div>' +
-            '<div class="num big" style="margin-top:4px' + (over ? ';color:var(--danger)' : '') + '">' +
+            '<div class="lbl">' + (over ? overWord(t, 'Сверх цели', 'Перебор ккал')
+              : 'Осталось ккал') + '</div>' +
+            '<div class="num big" style="margin-top:4px' + toneColor(t) + '">' +
               n(Math.abs(kcalLeft)) + '</div>' +
             '<div class="track"><i style="width:' + pct(t.kcal, g.kcal) + '%"></i></div>' +
             '<div class="mic" style="margin-top:6px">' + n(t.kcal) + ' из ' + n(g.kcal) + '</div>' +
@@ -1848,8 +1874,9 @@
     var todayIn = t && !t.over;            // сегодня ещё не в балансе — оно «оставшееся»
     if (w.floor_hit) return null;
     if (w.per_day_kcal == null) {
-      return '<span class="badge ' + (w.verdict === 'over' ? 'warn' : 'ok') + '">' +
-        (w.verdict === 'over' ? 'перебор' : 'в плане') + '</span>';
+      var bad = w.verdict === 'over' && w.tone !== 'ok';  // D-106: в зоне своей цели — не перебор
+      return '<span class="badge ' + (bad ? 'warn' : 'ok') + '">' +
+        (w.verdict === 'over' ? (bad ? 'перебор' : 'сверх цели') : 'в плане') + '</span>';
     }
     if (w.remaining_days === 1) {
       return '<div class="mic">' + (todayIn ? 'на сегодня' : 'на завтра') + '</div>' +
@@ -1872,10 +1899,12 @@
         '<div class="r"><span class="badge">мало записей</span></div></div>';
     }
     var right = weekRight(w, d.day);
+    var calm = over && w.tone === 'ok';  // средний день в зоне своей цели (D-106)
     return '<div class="wk">' +
       '<div class="l"><div class="mic" style="color:var(--text)">' +
-        (over ? 'Перебор за неделю' : 'Запас на неделе') + '</div>' +
-        '<div class="num v"' + (over ? ' style="color:var(--warn)"' : '') + '>' +
+        (calm ? 'Сверх цели за неделю' : over ? 'Перебор за неделю' : 'Запас на неделе') +
+        '</div>' +
+        '<div class="num v"' + (over && !calm ? ' style="color:var(--warn)"' : '') + '>' +
         n(Math.abs(w.balance_kcal)) + ' <span class="unit">ккал</span></div></div>' +
       (right ? '<div class="r">' + right + '</div>'
              : '<div class="mic full">Неделю уже не догнать — ешь по обычной цели, ' +
@@ -1888,7 +1917,8 @@
     if (!w || w.verdict === 'few_logs') return '';
     var over = w.balance_kcal > 0;
     return '<div class="cap" style="margin-top:6px">Неделя: ' +
-      (over ? 'перебор ' : 'запас ') + n(Math.abs(w.balance_kcal)) +
+      (over ? (w.tone === 'ok' ? 'сверх цели ' : 'перебор ') : 'запас ') +
+        n(Math.abs(w.balance_kcal)) +
       (w.per_day_kcal != null ? ' · до вс по ' + n(w.per_day_kcal) : '') + '</div>';
   }
 
@@ -1901,14 +1931,66 @@
     return dates;
   }
 
-  /* Столбики в одном масштабе с пунктиром цели; красным — только часть выше
-     цели (MA-INV-27). Подписи дней — HTML под SVG: текст внутри растянутого
-     SVG на 320 px сжимался бы до нечитаемого. */
+  /* Зоны калорий (D-106) — общие для «Недели» и «Ккал по дням». Границы и цвет
+     дня — от сервера (`zones`, `tone`), здесь только рисование. Столбик
+     нейтральный, пока день в зоне своей цели или не выше цели; часть в зоне
+     поддержания при похудении — --warn, в зоне набора при цели не набор —
+     --danger, ровно на свою высоту (MA-INV-27). Без зон — прежнее «выше цели». */
+  var zoneClipId = 0;
+  function zoneBar(x0, bw, rx, v, goal, z, y, base) {
+    function seg(a, b, fill) {
+      if (b <= a) return '';
+      return '<rect x="' + x0 + '" y="' + y(b) + '" width="' + bw + '" height="' +
+        (y(a) - y(b)) + '" fill="' + fill + '"/>';
+    }
+    var t = z ? z.target : 'maintain';
+    var warnFrom = z ? Math.max(goal, z.cut_below) : Infinity;
+    var dangerFrom = z ? Math.max(goal, z.bulk_above) : goal;
+    var calm = !z ? goal : t === 'cut' ? warnFrom : t === 'maintain' ? dangerFrom : v;
+    var clip = 'zc' + (++zoneClipId);
+    var out = '<clipPath id="' + clip + '"><rect x="' + x0 + '" y="' + y(v) + '" width="' + bw +
+        '" height="' + (base - y(v)) + '" rx="' + rx + '"/></clipPath>' +
+      '<g clip-path="url(#' + clip + ')">' + seg(0, Math.min(v, calm), 'var(--bar)');
+    if (z && t === 'cut') out += seg(warnFrom, Math.min(v, dangerFrom), 'var(--warn)');
+    if (t !== 'bulk') out += seg(dangerFrom, v, 'var(--danger)');
+    return out + '</g>';
+  }
+
+  function zoneBands(W, y, z) {
+    if (!z) return '';
+    var y1 = y(z.cut_below), y2 = y(z.bulk_above);
+    return '<rect x="0" y="' + y2 + '" width="' + W + '" height="' + (y1 - y2) +
+        '" fill="var(' + (z.target === 'cut' ? '--warn' : '--text') + ')" fill-opacity="0.10"/>' +
+      '<rect x="0" y="0" width="' + W + '" height="' + y2 +
+        '" fill="var(--danger)" fill-opacity="' + (z.target === 'bulk' ? 0.03 : 0.07) + '"/>';
+  }
+
+  var ZONE_NAME = { cut: 'жиросжигание', maintain: 'поддержание', bulk: 'набор' };
+  var ZONE_SRC = { energy: 'по реальному расходу', scan: 'по замеру InBody', goal: 'из цели' };
+
+  function zoneLegend(z) {
+    if (!z) return '<span><i style="background:var(--danger)"></i>перебор</span>';
+    return '<span><i style="background:var(--bar)"></i>' + ZONE_NAME.cut + '</span>' +
+      '<span><i style="background:var(' + (z.target === 'cut' ? '--warn' : '--bar') +
+        ')"></i>' + ZONE_NAME.maintain + ' ' + n(z.cut_below) + '–' + n(z.bulk_above) +
+        '</span>' +
+      (z.target !== 'bulk' ? '<span><i style="background:var(--danger)"></i>' +
+        ZONE_NAME.bulk + '</span>' : '');
+  }
+
+  function zoneWords(tone) {
+    return tone === 'over' ? ' — зона набора' : tone === 'warn' ? ' — зона поддержания' : '';
+  }
+
+  /* Столбики в одном масштабе с пунктиром цели и зонами фоном (D-106).
+     Подписи дней — HTML под SVG: текст внутри растянутого SVG на 320 px
+     сжимался бы до нечитаемого. */
   function weekBars(w, today) {
     var W = 300, H = 120, base = 112, slot = W / 7, bw = 26;
-    var top = Math.max(w.goal_kcal * 1.25, 1);
+    var z = w.zones;
+    var top = Math.max(w.goal_kcal * 1.25, z ? z.bulk_above * 1.12 : 0, 1);
     w.days.forEach(function (x) { if (x.kcal != null) top = Math.max(top, x.kcal * 1.08); });
-    var y = function (v) { return base - v / top * 104; };
+    var y = function (v) { return base - Math.min(v, top) / top * 104; };
     var words = [];
     var bars = w.days.map(function (x, i) {
       var cx = i * slot + slot / 2, x0 = cx - bw / 2;
@@ -1918,32 +2000,24 @@
         return '<rect x="' + (cx - 7) + '" y="' + (base - 3) + '" width="14" height="2" rx="1" ' +
           'fill="var(--text-faint)"/>';
       }
-      var goal = w.goal_kcal, v = x.kcal, low = Math.min(v, goal);
-      words.push(WDAYS[i] + ' ' + n(v) + (v > goal ? ' — перебор ' + n(v - goal) : ''));
-      var out = '<rect x="' + x0 + '" y="' + y(low) + '" width="' + bw + '" height="' +
-        (base - y(low)) + '" rx="4" fill="var(--bar)"/>';
-      if (v > goal) {
-        out += '<rect x="' + x0 + '" y="' + y(v) + '" width="' + bw + '" height="' +
-          (y(goal) - y(v)) + '" rx="4" fill="var(--danger)"/>' +
-          '<rect x="' + x0 + '" y="' + (y(goal) - 0.5) + '" width="' + bw +
-          '" height="1" fill="var(--surface)"/>';
-      }
-      return out;
+      var tone = x.tone || (x.kcal > w.goal_kcal ? 'over' : 'ok');
+      words.push(WDAYS[i] + ' ' + n(x.kcal) + zoneWords(tone));
+      return zoneBar(x0, bw, 4, x.kcal, x.goal_kcal || w.goal_kcal, z, y, base);
     }).join('');
     var labels = w.days.map(function (x, i) {
       var cls = x.date === today ? ' class="now"' : (x.date > today ? ' class="later"' : '');
       return '<span' + cls + '>' + WDAYS[i] + '</span>';
     }).join('');
+    var legend = '<span><i style="background:var(--line)"></i>цель ' +
+        n(w.goal_kcal) + ' в день</span>' + zoneLegend(z);
     return '<div class="wkchart">' +
       '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' +
-        esc(words.join(', ')) + '">' +
+        esc(words.join(', ')) + '">' + zoneBands(W, y, z) +
         '<line x1="0" x2="' + W + '" y1="' + y(w.goal_kcal) + '" y2="' + y(w.goal_kcal) +
           '" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 4" ' +
           'vector-effect="non-scaling-stroke"/>' + bars + '</svg>' +
       '<div class="wkdays">' + labels + '</div></div>' +
-      '<div class="legend"><span><i style="background:var(--line)"></i>цель ' +
-        n(w.goal_kcal) + ' в день</span>' +
-        '<span><i style="background:var(--danger)"></i>перебор</span></div>';
+      '<div class="legend">' + legend + '</div>';
   }
 
   function weekCard(w, ago) {
@@ -1957,7 +2031,10 @@
       '<button class="iconbtn" data-wk="-1" aria-label="Следующая неделя"' +
         (ago <= 0 ? ' disabled' : '') + '>' + CHEV_R + '</button>' +
       '</div>';
+    /* Выше плана, но средний день в зоне своей цели (D-106, тон — от сервера) — не «перебор». */
+    var calm = w.balance_kcal > 0 && w.tone === 'ok';
     var badge = w.verdict === 'on_track' ? '<span class="badge ok">в плане</span>'
+      : calm ? '<span class="badge ok">' + esc(ZONE_NAME[w.zone] || 'в зоне цели') + '</span>'
       : w.verdict === 'over' ? '<span class="badge warn">перебор</span>'
       : w.verdict === 'few_logs' ? '<span class="badge">мало записей</span>' : '';
     if (w.verdict === 'empty') {
@@ -1972,8 +2049,10 @@
       '<div style="display:flex;align-items:baseline;gap:var(--s-2);margin-top:var(--s-2);' +
         'max-width:420px">' +
         '<span class="num" style="font-size:var(--f-t1);font-weight:700' +
-          (over ? ';color:var(--warn)' : '') + '">' + n(Math.abs(w.balance_kcal)) + '</span>' +
-        '<span class="cap">' + (over ? 'ккал перебор' : 'ккал в запасе') + '</span>' +
+          (over && !calm ? ';color:var(--warn)' : '') + '">' + n(Math.abs(w.balance_kcal)) +
+          '</span>' +
+        '<span class="cap">' + (calm ? 'ккал сверх цели' : over ? 'ккал перебор' : 'ккал в запасе') +
+          '</span>' +
         '<span style="margin-left:auto">' + badge + '</span></div>' +
       '<div class="mic" style="margin-top:2px">' + (ago > 0
         ? 'записано ' + n(w.logged_days) + ' дн. из ' + n(past)
@@ -2042,8 +2121,8 @@
            comp +
            card('Белок по дням', barChart(d, 'protein_g', d.goal.protein_g, 'var(--prot)'),
                 'Среднее ' + n(avg(d, 'protein_g')) + ' г при цели ' + n(d.goal.protein_g) + '.') +
-           card('Ккал по дням', barChart(d, 'kcal', d.goal.kcal, 'var(--bar)'),
-                'Красным — величина перебора.') +
+           card('Ккал по дням', barChart(d, 'kcal', d.goal.kcal, 'var(--bar)', d.zones),
+                zoneNote(d)) +
            card('Полнота записей', heat(d),
                 'Светлое — записано много, тёмное — почти пусто. Средние выше ' +
                 'считаются по дням, где есть хоть одна запись.') +
@@ -2284,32 +2363,55 @@
   }
 
   /* Столбики и линия цели считаются в ОДНОМ масштабе: разные масштабы уже
-     давали «зелёный» столбик выше линии цели — график врал глазу. */
-  function barChart(d, key, goal, color) {
+     давали «зелёный» столбик выше линии цели — график врал глазу. `z` — зоны
+     калорий (D-106, только у ккал): полосы фоном, цвет — по зоне, а не
+     «выше цели на 1 ккал». */
+  function barChart(d, key, goal, color, z) {
     var H = 96, W = 300, xs = d.days;
-    var max = Math.max(goal, ...xs.map(function (x) { return x[key]; })) || 1;
+    var max = Math.max(goal, z ? z.bulk_above * 1.08 : 0,
+      ...xs.map(function (x) { return x[key]; })) || 1;
     var bw = W / xs.length, gap = Math.min(3, bw * 0.25);
-    var y = function (v) { return H - (v / max) * H; };
+    var y = function (v) { return H - (Math.min(v, max) / max) * H; };
     var bars = xs.map(function (x, i) {
-      var v = x[key], over = v > goal;
+      var v = x[key], x0 = i * bw + gap / 2;
+      if (z) return v > 0 ? zoneBar(x0, bw - gap, 2, v, goal, z, y, H) : '';
+      var over = v > goal;
       var base = Math.min(v, goal), extra = over ? v - goal : 0;
-      var out = '<rect x="' + (i * bw + gap / 2) + '" y="' + y(base) + '" width="' + (bw - gap) +
+      var out = '<rect x="' + x0 + '" y="' + y(base) + '" width="' + (bw - gap) +
         '" height="' + (H - y(base)) + '" rx="2" fill="' + color + '"/>';
       if (extra) {
-        out += '<rect x="' + (i * bw + gap / 2) + '" y="' + y(v) + '" width="' + (bw - gap) +
+        out += '<rect x="' + x0 + '" y="' + y(v) + '" width="' + (bw - gap) +
           '" height="' + (y(goal) - y(v)) + '" rx="2" fill="var(--danger)"/>' +
-          '<rect x="' + (i * bw + gap / 2) + '" y="' + (y(goal) - 1) + '" width="' + (bw - gap) +
+          '<rect x="' + x0 + '" y="' + (y(goal) - 1) + '" width="' + (bw - gap) +
           '" height="1" fill="var(--surface)"/>';
       }
       return out;
     }).join('');
+    var legend = z ? zoneLegend(z)
+      : '<span><i style="background:' + color + '"></i>съедено</span>' +
+        '<span><i style="background:var(--danger)"></i>перебор</span>';
     return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" ' +
-      'aria-label="Столбчатый график, ' + xs.length + ' дней">' + bars +
+      'aria-label="Столбчатый график, ' + xs.length + ' дней">' + zoneBands(W, y, z) + bars +
       '<line x1="0" y1="' + y(goal) + '" x2="' + W + '" y2="' + y(goal) +
       '" stroke="var(--line)" stroke-width="1" stroke-dasharray="4 4"/></svg>' +
-      '<div class="legend"><span><i style="background:' + color + '"></i>съедено</span>' +
-      '<span><i style="background:var(--danger)"></i>перебор</span>' +
+      '<div class="legend">' + legend +
       '<span><i style="background:var(--line)"></i>цель ' + n(goal) + '</span></div>';
+  }
+
+  /* Подпись под «Ккал по дням»: откуда поддержание и сколько дней в какой зоне. */
+  function zoneNote(d) {
+    var z = d.zones;
+    if (!z) return 'Красным — величина перебора.';
+    var cnt = { ok: 0, warn: 0, over: 0 };
+    d.days.forEach(function (x) { if (x.tone) cnt[x.tone]++; });
+    var src = ZONE_SRC[z.source] ? ' (' + ZONE_SRC[z.source] + ')' : '';
+    var parts = ['Поддержание ' + n(z.cut_below) + '–' + n(z.bulk_above) + ' ккал' + src + '.'];
+    var tail = [];
+    if (z.target === 'cut') tail.push('в зоне цели ' + cnt.ok);
+    if (cnt.warn) tail.push('поддержание ' + cnt.warn);
+    if (cnt.over) tail.push('набор ' + cnt.over);
+    if (tail.length) parts.push('Дней: ' + tail.join(', ') + '.');
+    return parts.join(' ');
   }
 
   function heat(d) {

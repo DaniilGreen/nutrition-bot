@@ -72,6 +72,7 @@ from app.domain.prefs import merge as merge_prefs
 from app.domain.sessions import GAP
 from app.domain.timeframe import local_date
 from app.domain.value_objects import Density
+from app.domain.zones import zones_json
 from app.web.deps import CurrentAssistant, CurrentScans, CurrentUser, current_user, get_session
 from app.web.errors import ApiError, bad_request, not_found, unavailable
 from app.web.schemas import (
@@ -151,7 +152,7 @@ async def day(
         "weight_kg": weight,
         "days_ago": days_ago,
         "goal": goal_json(goal),
-        "totals": remaining_json(remaining),
+        "totals": remaining_json(remaining, await assistant.zones(user, remaining.goal)),
         "meals": [
             {**meal_json(m, user.timezone), "session": where.get(m.id)} for m in view.meals
         ],
@@ -170,7 +171,7 @@ async def _week(
     user: User, assistant: Assistant, scans: BodyScanService, weeks_ago: int
 ) -> dict[str, Any] | None:
     w = await assistant.week_balance(user, weeks_ago, bmr_kcal=await scans.bmr(user))
-    return week_json(w)
+    return week_json(w, await assistant.zones(user))
 
 
 @router.get("/week")
@@ -852,12 +853,16 @@ async def series(
     if not 1 <= days <= 365:
         raise bad_request("bad_range", "Период от 1 до 365 дней.")
     rows, goal = await assistant.daily_series(user, days)
+    z = await assistant.zones(user, goal)
     return {
         "goal": goal_json(goal),
+        # D-106: «Ккал по дням» — зоны фоном и цвет дня от сервера (MA-INV-1)
+        "zones": zones_json(z),
         "days": [
             {
                 "date": day.isoformat(),
                 "kcal": round(macros.kcal, 1),
+                "tone": z.tone(macros.kcal, goal.daily_kcal) if z and meals else None,
                 "protein_g": round(macros.protein, 1),
                 "fat_g": round(macros.fat, 1),
                 "carb_g": round(macros.carb, 1),

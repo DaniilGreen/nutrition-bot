@@ -432,7 +432,7 @@ nav button[aria-current="page"]{color:var(--accent)}
 .chart{margin-top:var(--s-3)}
 .chart svg{display:block;width:100%;height:auto;overflow:visible}
 .chart .note{margin-top:var(--s-3);line-height:1.5}
-.legend{display:flex;gap:var(--s-4);margin-top:var(--s-3)}
+.legend{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-4);margin-top:var(--s-3)}
 .legend span{font-size:var(--f-micro);color:var(--text-muted);display:flex;align-items:center;gap:5px}
 .legend i{width:9px;height:9px;border-radius:2px;display:inline-block}
 .heat{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}

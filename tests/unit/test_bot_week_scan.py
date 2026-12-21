@@ -78,7 +78,7 @@ def _ctx(kcal, today_idx, goal=2176):
     mon = date(2026, 9, 14)
     days = [(mon + timedelta(days=i), k, goal) for i, k in enumerate(kcal)]
     w = balance(days, today=mon + timedelta(days=today_idx))
-    return SimpleNamespace(week_bal=w)
+    return SimpleNamespace(week_bal=w, zones=None)
 
 
 def test_неделя_в_итоге_дня():

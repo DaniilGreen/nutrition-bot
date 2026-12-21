@@ -51,6 +51,7 @@ from app.domain.streak import Streak
 from app.domain.timeframe import local_date
 from app.domain.value_objects import Macros
 from app.domain.week import WeekBalance
+from app.domain.zones import Zones, week_tone
 
 LIMIT = 1024  # байт UTF-8 на chat_data / ответ запроса (Bot API 10.4)
 # Имя целиком, пока влезает в бюджет: по ширине строку режет CSS (`text-overflow`); ступени
@@ -187,7 +188,9 @@ def streak_pill(streak: Streak) -> str:
     return f"{streak.covered} из {streak.of} дн."
 
 
-def week_strip(w: WeekBalance | None, today: date) -> list[Any] | None:
+def week_strip(
+    w: WeekBalance | None, today: date, zones: Zones | None = None,
+) -> list[Any] | None:
     """Плашка недели «Сегодня» (D-80) — правила `weekShown`/`weekRight`/`weekLine` аппки (§6.23):
     [заголовок, число, перебор 0/1, правая колонка строками, строка для «Только калорий"]."""
     if w is None or not w.goal_kcal or w.verdict == "empty" or w.days[0].day == today:
@@ -197,27 +200,30 @@ def week_strip(w: WeekBalance | None, today: date) -> list[Any] | None:
     if w.verdict == "few_logs":
         return [f"Неделя · записано {w.logged_days} дн.", "", 0, "мало записей", ""]
     over = w.balance_kcal > 0
+    calm = over and week_tone(zones, w) == "ok"  # средний день в зоне своей цели (D-106)
     t = next((d for d in w.days if d.day == today), None)
     today_in = t is not None and not t.over  # сегодня ещё не в балансе — оно «оставшееся»
     per = None if w.per_day_kcal is None else round(w.per_day_kcal)
     if w.floor_hit:
         right = "неделю уже не догнать —\nешь по обычной цели"
     elif per is None:
-        right = "перебор" if w.verdict == "over" else "в плане"
+        right = ("сверх цели" if calm else "перебор") if w.verdict == "over" else "в плане"
     elif w.remaining_days == 1:
         right = f"{'на сегодня' if today_in else 'на завтра'}\n{per}"
     else:
         start = "с сегодня по " if today_in and not (t and t.kcal) else "по "
         right = f"до воскресенья\n{start}{per}\nв день"
-    line = f"Неделя: {'перебор' if over else 'запас'} {round(abs(w.balance_kcal))}" + (
+    word = "сверх цели" if calm else "перебор" if over else "запас"
+    line = f"Неделя: {word} {round(abs(w.balance_kcal))}" + (
         f" · до вс по {per}" if per is not None else "")
-    return ["Перебор за неделю" if over else "Запас на неделе",
-            f"{round(abs(w.balance_kcal))}\u00a0ккал", int(over), right, line]
+    return ["Сверх цели за неделю" if calm else "Перебор за неделю" if over else "Запас на неделе",
+            f"{round(abs(w.balance_kcal))}\u00a0ккал", int(over and not calm), right, line]
 
 
 def today_data(
     stats: DailyStats, goal: Goal, weight_kg: float | None, streak: Streak | None,
     now: datetime, start_h: int, foot: str = "weight", week: WeekBalance | None = None,
+    zones: Zones | None = None,
 ) -> str:
     """`chat_data` виджета «Сегодня» (FR-49.1). Всегда ≤ LIMIT байт.
 
@@ -250,12 +256,13 @@ def today_data(
         "e": [round(c.kcal), round(c.protein), round(c.fat), round(c.carb)],
         # Остатки — тем же `Remaining`, что у rich-экрана и подписи: JS их не вычитает (W-INV-1).
         "l": [round(stats.remaining.kcal_left), round(stats.remaining.protein_left)],
+        **zone_field(zones, c.kcal, g.daily_kcal),
         # Третья ячейка — как в аппке: вес, а без замеров — приёмов (группы FR-47, MA-INV-79).
         "f": (["Вес", f"{weight_kg:.1f}".replace(".", ",")] if foot != "meals" and weight_kg
               else ["Приёмов", len(MealSession.group(stats.meals))]),
         "h": [[h, round(k), int(n)] for h, (k, n) in sorted(hours.items())],
     }
-    if (strip := week_strip(week, day)) is not None:
+    if (strip := week_strip(week, day, zones)) is not None:
         base["w"] = strip
     if weight_kg:
         base["pk"] = f"{c.protein / weight_kg:.1f}".replace(".", ",")  # готовой строкой (D-85)
@@ -361,7 +368,7 @@ MEAL_NAME_STEPS = (28, 18, 12)
 def meal_data(
     meal: Meal, left: Remaining, tz: str, *, session_kcal: float | None = None,
     undo: int = 0, deleted: bool = False, head: str | None = None, rows: bool = False,
-    kb: list[list[str]] | None = None,
+    kb: list[list[str]] | None = None, zones: Zones | None = None,
 ) -> str | None:
     """`chat_data` карточки приёма (FR-49.4). None — не влезла в бюджет: вызывающий шлёт rich.
 
@@ -373,6 +380,7 @@ def meal_data(
           rich-карточки (MA-INV-1), от `Remaining` дня записи (вчерашняя — вчерашний день)
       ss  ккал приёма пищи (FR-47), если записей в нём больше одной
       z   что можно вернуть этим виджетом: 0 — ничего, 1 — позицию, 2 — запись
+      kc  цвет % ккал дня по зоне (D-106, `zone_field`): «» / --wa / --dg; нет — «выше цели»
       x   1 — запись удалена (карточка показывает «удалена» и «⏪ Вернуть»)
       rv  ревизия (мс): `chatDataChanged` старше показанного виджет пропускает
       hd  шапка вместо «Записал» («📌 Пиши «бургер»» у набора, FR-47); нет ключа — «Записал»
@@ -394,6 +402,7 @@ def meal_data(
                for _, c, g in macros_rows(left.consumed, left.goal)],
         "z": undo, "x": int(deleted),
         "rv": time.time_ns() // 1_000_000 % 10**10,  # ревизия: старшая правка не ляжет поверх
+        **zone_field(zones, left.consumed.kcal, left.goal.daily_kcal, strip=False),
     }
     if session_kcal is not None:
         base["ss"] = round(session_kcal)
@@ -440,7 +449,7 @@ def meal_caption(meal: Meal) -> str:
     return f"✅ Записал: {names}"
 
 
-_CELL = {"none": 0, "ok": 1, "low": 2, "over": 3}
+_CELL = {"none": 0, "ok": 1, "low": 2, "over": 3, "warn": 4}
 
 
 def week_data(v: WeekView, macros: dict[date, Macros], today: date, weeks_ago: int = 0) -> str:
@@ -448,8 +457,10 @@ def week_data(v: WeekView, macros: dict[date, Macros], today: date, weeks_ago: i
 
     Формат v1:
       t   «3–9 ноя»          h  герой словами          hs  строка под ним     ov  1 — перебор
-      c   [[«пн 3», клетка 0…3 (нет/в цели/меньше половины/перебор), ккал, Б, Ж, У, цель ккал,
-           сегодня 0/1, будущее 0/1]] — семь дней
+      c   [[«пн 3», клетка 0…4 (нет/в цели/меньше половины/набор/поддержание при похудении — D-106),
+           ккал, Б, Ж, У, цель ккал, сегодня 0/1, будущее 0/1]] — семь дней
+      zn  зоны [ниже — жиросжигание, выше — набор, поддержание, цель, источник поддержания
+          energy|scan|goal] (D-106); нет — без полос. Цвет дня — в клетке, не здесь
       a   средние [ккал, Б, Ж, У] вошедших дней      g  цели [ккал, Б, Ж, У]
       al  «В среднем за 5 дн.»   k  [в цели, судимых дней]   tl  подвал
       wa  недель назад (0 — текущая; листание ‹ › — запрос `k:<wa>`)
@@ -473,6 +484,8 @@ def week_data(v: WeekView, macros: dict[date, Macros], today: date, weeks_ago: i
         "al": v.avg_label, "k": [hit, logged],
         # «Неделя закрыта — с понедельника новая» — очевидно, в виджете не пишем (владелец 11.11)
         "tl": "" if v.tail.startswith("Неделя закрыта") else v.tail, "wa": weeks_ago,
+        **({"zn": [v.zones.cut_below, v.zones.bulk_above, v.zones.maintain_kcal, v.zones.target,
+                   v.zones.source]} if v.zones else {}),
     })
 
 
@@ -480,6 +493,23 @@ def _plain(html: str) -> str:
     """Строка rich-блока текстом для виджета: те же слова, что в rich-итоге, без разметки."""
     text = re.sub(r"<br\s*/?>", " ", html)
     return unescape(re.sub(r"<[^>]+>", "", text)).strip()
+
+
+def zone_field(
+    z: Zones | None, kcal: float, goal_kcal: float, *, strip: bool = True
+) -> dict[str, Any]:
+    """`zn` [ниже — жиросжигание, выше — набор, поддержание, цель cut|maintain|bulk, цвет дня
+    ok|warn|over] и `kc` — цвет числа ккал (`--wa`/`--dg`, «» — обычный) — зоны дня (D-106).
+    `strip=False` — только `kc`.
+    Нет зон — полей нет, картинка и шаблон красят по-старому («выше цели»)."""
+    if z is None:
+        return {}
+    tone = z.tone(kcal, goal_kcal)
+    # `kc` — готовый цвет числа ккал шаблонам виджетов («» — обычный): у них 4 КБ (W-INV-3)
+    out: dict[str, Any] = {"kc": {"ok": "", "warn": "--wa", "over": "--dg"}[tone]}
+    if strip:  # шкале зон картинки нужны и границы; карточке дня и записи — только цвет
+        out["zn"] = [z.cut_below, z.bulk_above, z.maintain_kcal, z.target, tone]
+    return out
 
 
 def evening_data(
@@ -505,6 +535,7 @@ def evening_data(
         "c": int(closed), "lo": int(low),
         "e": [round(c.kcal), round(c.protein), round(c.fat), round(c.carb)],
         "g": [round(g.daily_kcal), round(g.protein_g), round(g.fat_g), round(g.carb_g)],
+        **zone_field(d.zones, c.kcal, g.daily_kcal),
     }
     if streak is not None and streak.of > 0:
         base["s"] = streak_pill(streak)
@@ -616,7 +647,7 @@ def confirm_data(items: list[Any]) -> str | None:
 DAY_NAME_STEPS = (60, 26, 18, 12)  # полное имя, пока влезает: ширину режет CSS
 
 
-def day_data(dv: Any, rem: Remaining, *, undo: int = 0) -> str:
+def day_data(dv: Any, rem: Remaining, *, undo: int = 0, zones: Zones | None = None) -> str:
     """`chat_data` «🗒 Истории» (FR-49.8): тот же `day_card`, что у rich-экрана дня (MA-INV-1),
     приёмы пищи — группами `MealSession` (FR-47). Всегда ≤ LIMIT: имена режутся, хвост дня
     уходит в «ещё N — в приложении».
@@ -627,7 +658,8 @@ def day_data(dv: Any, rem: Remaining, *, undo: int = 0) -> str:
       g   приёмы пищи из нескольких записей: [[«18:48–18:56», ккал, ≈ 0/1]]
       e   позиции: [[id записи, id позиции, «чч:мм», имя, граммы, ккал, Б, Ж, У, ≈ 0/1,
            индекс в g или −1, у записи больше одной позиции 0/1]]
-      mo  позиций не влезло"""
+      mo  позиций не влезло
+      kc  цвет % ккал по зоне дня (D-106, `zone_field`): «» / --wa / --dg; нет — «выше цели»"""
     from app.application.results import MealSession
     from app.bot.ui.screens import _day_title
 
@@ -646,6 +678,7 @@ def day_data(dv: Any, rem: Remaining, *, undo: int = 0) -> str:
     base: dict[str, Any] = {
         "v": 1, "da": dv.days_ago, "t": _day_title(dv), "z": undo, "g": groups,
         "dy": [[round(c), round(g), pct(c, g)] for _, c, g in macros_rows(rem.consumed, rem.goal)],
+        **zone_field(zones, rem.consumed.kcal, rem.goal.daily_kcal, strip=False),
     }
     text = ""
     for limit in DAY_NAME_STEPS:

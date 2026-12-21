@@ -269,6 +269,9 @@ class FakeAssistant:
     async def streak(self, user: User) -> Streak:
         return Streak(12, False, 28, 30)
 
+    async def zones(self, user: User, goal: Goal | None = None):  # noqa: ANN201
+        return None  # зоны дня (D-106) проверяет `test_zones.py`
+
 
 async def _ask(bot: object, q: dict, user: User, assistant: object) -> None:
     """Запрос виджета тем же путём, что в проде: outer-middleware с фейковым контейнером."""

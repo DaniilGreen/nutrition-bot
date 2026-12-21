@@ -119,10 +119,14 @@ class FakeContainer:
         stats = StatsService(
             self.meals, self.users, self.settings.default_goal()
         )
+        from app.application.body_scans import BodyScanService
+
         assistant = Assistant(
             self.nlu or StubNlu(_NOTHING),
             self.products, meal, weight, stats, self.stt, self.bugs, self.vision,
             self.spend_for(None), self.settings.ai_month_limit_usd,
+            # как в проде (D-106): зонам дня поддержание — из замеров
+            scans=BodyScanService(self.scans, self.users, self.weights, stats),
         )
         return assistant, self.users
 

@@ -293,6 +293,44 @@ class BodyScanService:
         years = (self._clock() - scan.measured_at).days // 365
         return mifflin(weight, scan.height_cm, scan.age + years, scan.sex)
 
+    async def _spend(self, user: User, scans: list[BodyScan]) -> energy.Expenditure | None:
+        """Реальный расход по окну замеров (§6.24). None — окна нет (меньше двух замеров
+        или между ними меньше 28 дней)."""
+        win = energy.window([s.measured_at for s in scans])
+        if win is None:
+            return None
+        zone, start_h = user.timezone, day_start(user.ui_prefs)
+        first = next(s for s in scans if s.measured_at == win[0])
+        last = next(s for s in scans if s.measured_at == win[1])
+        d0, d1 = local_date(win[0], zone, start_h), local_date(win[1], zone, start_h)
+        days = [d0 + timedelta(days=i) for i in range((d1 - d0).days)]
+        if not days:
+            return None
+        eaten = await self._stats.kcal_by_day(user, days[0], days[-1])
+        goals = await self._stats.goals_by_day(user, days)
+        full = {d: k for d, k in eaten.items() if k >= energy.FULL_DAY_SHARE * goals.get(d, 0)}
+        return energy.expenditure(
+            days=len(days), logged_days=len(full), logged_kcal_total=sum(full.values()),
+            d_fat_kg=last.body_fat_kg - first.body_fat_kg,
+            d_lean_kg=last.fat_free_kg - first.fat_free_kg,
+        )
+
+    async def maintenance(self, user: User) -> tuple[float, str] | None:
+        """Поддержание для зон дня (D-106) и его источник: `energy` — реальный расход, когда
+        его можно предлагать (погрешность ≤ 250); `scan` — обмен свежего замера × активность.
+        None — свежего замера нет: зоны возьмут поддержание из цели (`zones.from_goal`)."""
+        scans = await self._scans.list_for(_require_id(user))
+        if not scans:
+            return None
+        last = scans[-1]
+        if (self._clock() - last.measured_at).days > FRESH_DAYS:
+            return None
+        spend = await self._spend(user, scans)
+        if spend is not None and spend.proposable and spend.tdee_kcal:
+            return float(spend.tdee_kcal), "energy"
+        bmr, _ = self._bmr_pair(user, last, await self._latest_weight(user, last))
+        return float(round(bmr * ACTIVITY_FACTORS[sanitize(user.ui_prefs)["activity"]])), "scan"
+
     async def proposal(
         self, user: User, spend: energy.Expenditure | None = None
     ) -> GoalProposal | None:
@@ -351,26 +389,14 @@ class BodyScanService:
         bmr, _ = self._bmr_pair(user, last, weight)
         burn = round(bmr * ACTIVITY_FACTORS[sanitize(user.ui_prefs)["activity"]])
 
-        spend = diary = since = None
+        diary = since = None
         start_h = day_start(user.ui_prefs)
 
         def span(a, b):
             d0, d1 = local_date(a, zone, start_h), local_date(b, zone, start_h)
             return d0, [d0 + timedelta(days=i) for i in range((d1 - d0).days)]
 
-        win = energy.window([s.measured_at for s in scans])
-        if win is not None:
-            first = next(s for s in scans if s.measured_at == win[0])
-            _, days = span(win[0], win[1])
-            eaten = await self._stats.kcal_by_day(user, days[0], days[-1])
-            goals = await self._stats.goals_by_day(user, days)
-            full = {d: k for d, k in eaten.items()
-                    if k >= energy.FULL_DAY_SHARE * goals.get(d, 0)}
-            spend = energy.expenditure(
-                days=len(days), logged_days=len(full), logged_kcal_total=sum(full.values()),
-                d_fat_kg=last.body_fat_kg - first.body_fat_kg,
-                d_lean_kg=last.fat_free_kg - first.fat_free_kg,
-            )
+        spend = await self._spend(user, scans)
         # Сверка «ждали — показали» — по двум последним замерам при любом зазоре:
         # окно расхода (28–120 дней) здесь ни при чём.
         if len(scans) >= 2:
