@@ -21,7 +21,7 @@ burnfat — личный Telegram-бот учёта питания (2 польз
 ```
 bot (aiogram) / web (FastAPI)  →  application (use-cases + Protocol-порты)  →  domain (чистый)
                                          ▲
-                infrastructure: db (SQLAlchemy) · nlu (OpenAI/Fake) · stt (Whisper) — реализуют порты
+      infrastructure: db (SQLAlchemy) · nlu (OpenAI/Fake) · stt (сервис малинки → Whisper) — порты
 ```
 
 - **Модель C «LLM наполняет, БД фиксирует»:** LLM извлекает сущности и оценивает плотность
@@ -82,6 +82,8 @@ arm64 → `up -d` → проверка (бот на образе коммита 
   грузит хост: `/etc/modules-load.d/bbr.conf` — нет файла, бот не стартует после перезагрузки.
 - `.env` живёт ТОЛЬКО на малинке (chmod 600), в git его нет.
 - Бэкапы: crontab `daniil_green`, 04:17, 14 дней в `~/backups/burnfat`. Не сделался — алерт сам.
+- Голос (D-105): общий сервис распознавания `/opt/stacks/stt` (GigaAM, `http://stt:8770/v1` по сети
+  `stt-burnfat`). Лежит — бот сам уходит в облачный Whisper, в журнале «локальное распознавание не ответило».
 - Наблюдение: Uptime Kuma на малинке (`:3001`), алерты в Telegram (`@MalinkaPi5_bot`). Аппка —
   `/health` по HTTPS раз в 2 минуты. Бот — пуш-монитор «burnfat (бот)»: `~/.local/bin/kuma-heartbeat`
   раз в минуту шлёт сигнал, пока у контейнера открыто соединение с Telegram; тишина ~4,5 минуты →

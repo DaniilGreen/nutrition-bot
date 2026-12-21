@@ -5,6 +5,10 @@
 # Наружу не публикуется НИЧЕГО: аппку выводит cloudflared исходящим туннелем, бот ходит
 # в Telegram сам. На хосте 80/53 заняты AdGuard, а сеть проекта своя — с finance не общая.
 x-image: &image burnfat:${IMAGE_TAG:-local}
+# D-105: голос сперва в общий сервис распознавания малинки (/opt/stacks/stt, GigaAM), облачный
+# Whisper — только если он лежит. Сеть stt-burnfat своя у этого бота: с finance не общая.
+x-stt: &stt
+  STT_BASE_URL: http://stt:8770/v1
 
 services:
   db:
@@ -23,10 +27,14 @@ services:
     # journalctl CONTAINER_NAME=burnfat-bot-1 --since …; `docker compose logs` работает как раньше.
     logging:
       driver: journald
+    environment: *stt
+    networks: [default, stt]
 
   api:
     image: *image
     ports: !reset []
+    environment: *stt
+    networks: [default, stt]
 
   # Свой Caddy вместо общего на VPS: заголовки и предел тела. TLS отдаёт Cloudflare.
   # Caddyfile запечён в образ, а не смонтирован файлом: `git reset` меняет inode, и
@@ -51,3 +59,9 @@ services:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:?нужен токен туннеля Cloudflare в .env}
     depends_on:
       - web
+
+networks:
+  # Создаёт scripts/deploy_pi.sh, если её нет: деплой не зависит от того, поднят ли сервис.
+  stt:
+    name: stt-burnfat
+    external: true

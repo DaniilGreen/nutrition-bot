@@ -1,9 +1,11 @@
-"""Реализация SttPort через OpenAI Whisper (audio transcriptions)."""
+"""SttPort через API OpenAI: сперва сервис малинки (GigaAM), облачный Whisper запасным (D-105)."""
 from __future__ import annotations
 
 import logging
 
 from openai import AsyncOpenAI
+
+from app.application.ports import SttPort
 
 log = logging.getLogger(__name__)
 
@@ -37,3 +39,24 @@ class OpenAiStt:
             await self._meter.note_audio(model=self._model, seconds=float(seconds))
         except Exception:  # noqa: BLE001 — учёт не должен ронять расшифровку
             log.warning("не удалось записать расход на голос", exc_info=True)
+
+
+class FallbackStt:
+    """D-105: локальный сервис первым, облако — если он лежит, занят или не ответил вовремя.
+
+    Локальный бесплатный и в счётчик не пишется; облако считает свой meter, как раньше.
+    Нет облака (нет ключа OpenAI) — ошибка локального уходит вызывающему.
+    """
+
+    def __init__(self, primary: SttPort, backup: SttPort | None = None) -> None:
+        self._primary = primary
+        self._backup = backup
+
+    async def transcribe(self, audio: bytes, *, filename: str = "voice.ogg") -> str:
+        try:
+            return await self._primary.transcribe(audio, filename=filename)
+        except Exception as exc:  # noqa: BLE001 — любой сбой локального уводит в облако
+            if self._backup is None:
+                raise
+            log.warning("локальное распознавание не ответило, ухожу в облако: %s", exc)
+            return await self._backup.transcribe(audio, filename=filename)

@@ -98,22 +98,33 @@ def build_nlu(settings: Settings, meter: object | None = None) -> NluPort:
 
 
 def build_stt(settings: Settings, meter: object | None = None) -> SttPort | None:
-    """STT (голос) доступен только при наличии OpenAI-ключа; иначе None. Whisper — при любом
-    LLM_PROVIDER: у Claude распознавания речи нет (NFR-6)."""
-    if not settings.openai_api_key:
-        return None
+    """D-105: сервис малинки первым, облачный Whisper запасным; нет ни того, ни другого — None.
+    От LLM_PROVIDER не зависит: у Claude распознавания речи нет (NFR-6)."""
     from openai import AsyncOpenAI
 
-    from app.infrastructure.stt.whisper_client import OpenAiStt
+    from app.infrastructure.stt.whisper_client import FallbackStt, OpenAiStt
 
-    return OpenAiStt(
+    cloud = None
+    if settings.openai_api_key:
+        cloud = OpenAiStt(
+            AsyncOpenAI(
+                api_key=settings.openai_api_key, max_retries=settings.openai_max_retries,
+                timeout=settings.openai_timeout_s,
+            ),
+            settings.openai_stt_model,
+            meter,
+        )
+    if not settings.stt_base_url:
+        return cloud
+    # Без SDK-повторов: лежит или занят — сразу в облако, а не ждать. Счётчика нет: бесплатно.
+    local = OpenAiStt(
         AsyncOpenAI(
-            api_key=settings.openai_api_key, max_retries=settings.openai_max_retries,
-            timeout=settings.openai_timeout_s,
+            api_key="local", base_url=settings.stt_base_url, max_retries=0,
+            timeout=settings.stt_local_timeout_s,
         ),
-        settings.openai_stt_model,
-        meter,
+        "gigaam",
     )
+    return FallbackStt(local, cloud)
 
 
 def build_vision(settings: Settings, meter: object | None = None) -> VisionPort | None:

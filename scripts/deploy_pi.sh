@@ -17,6 +17,9 @@ main() {
   git reset --hard --quiet "$sha"
 
   export IMAGE_TAG=$sha
+  # Сеть до общего распознавания малинки (D-105): без неё compose не поднимется, а сервис
+  # может быть и не поднят — голос тогда уйдёт в облако, бот от этого не зависит.
+  docker network inspect stt-burnfat >/dev/null 2>&1 || docker network create stt-burnfat >/dev/null
   docker compose build --quiet
   docker compose up -d --remove-orphans
   echo "выкачен $sha"
