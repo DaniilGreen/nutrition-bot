@@ -29,10 +29,11 @@ from app.application.results import (
     WeightLogged,
     WeightTrend,
 )
-from app.bot.ui.kit import also_line, k
+from app.bot.ui.kit import also_line, bar, k, macro_line
 from app.domain.goals import Remaining
 from app.domain.inedible import edible_grams
 from app.domain.week_note import DAYS, OFF_GOAL, Note
+from app.domain.weight_change import kg as wkg
 
 _LOW_CONFIDENCE = 0.6  # ниже — помечаем разбор как сомнительный
 _SPARK = "▁▂▃▄▅▆▇█"
@@ -642,10 +643,50 @@ def format_week_note(note: Note) -> str:
         way = "меньше" if new < f.goal.daily_kcal else "больше"
         lines.append(f"Цель {k(f.goal.daily_kcal)} → <b>{k(new)}</b> ккал: "
                      f"{way} углеводов, белок и жир те же.")
-    tip = {
+    return "\n".join([*lines, "", f"<b>На неделю:</b> {_week_tip(note)}"])
+
+
+def _week_tip(note: Note) -> str:
+    return {
         "weigh": "взвесься два раза, в одинаковых условиях.",
         "protein": f"плюс {note.protein_gap} г белка в день.",
-        "log": f"запиши все дни, на этой вышло {f.full_days} из {DAYS}.",
+        "log": f"запиши все дни, на этой вышло {note.facts.full_days} из {DAYS}.",
         "none": "ничего нового, продолжай так же.",
     }[note.tip]
-    return "\n".join([*lines, "", f"<b>На неделю:</b> {tip}"])
+
+
+def _rows(rows: Sequence[tuple[str, str]]) -> str:
+    """Таблица «подпись — значение»: в ячейках короткие числа и нет бара (ПРАВИЛО 2 кита)."""
+    body = "".join(f'<tr><td>{a}</td><td align="right">{b}</td></tr>' for a, b in rows)
+    return f"<table striped>{body}</table>"
+
+
+def week_note_rich(note: Note) -> str:
+    """Вывод недели Rich-сообщением (FR-53) в едином дизайне: вердикт крупно, у предложения —
+    таблица цели, ниже бары недели и таблица веса. Текст — тот же, что у `format_week_note`."""
+    f, g, p = note.facts, note.facts.goal, note.proposed
+    head = _WEEK_HEAD[note.verdict]
+    parts = [f"<h3>🧭 Итог недели · {_dates(f.start, f.end)}</h3>",
+             f"<h2>{head[0].upper()}{head[1:]}</h2>", f"<p>{_week_reason(note)}</p>"]
+    if p is not None:
+        goal_rows = [("🎯 Цель сейчас", f"{k(g.daily_kcal)} ккал"),
+                     ("Новая", f"<b>{k(p.daily_kcal)}</b> ккал"),
+                     ("Углеводы", f"{k(g.carb_g)} → {k(p.carb_g)} г"),
+                     ("Белок и жир", "те же")]
+        if p.target != g.target:
+            goal_rows.append(("Режим", "поддержание"))
+        parts.append(_rows(goal_rows))
+    parts += ["<hr/>",
+              f"<p><b>В среднем за день</b> · <i>полных дней {f.full_days} из {DAYS}</i></p>"]
+    # Бар — на своей строке под подписью (ПРАВИЛО 1 кита), как у «📈 Недели».
+    parts += [f"<p>{macro_line(label, cons, goal)}<br>{bar(cons, goal, label)}</p>"
+              for label, cons, goal in (("Ккал", f.kcal, g.daily_kcal),
+                                        ("Белок", f.protein, g.protein_g))]
+    if f.weight_now is not None:
+        weight = [("⚖️ Вес за 7 дней", f"<b>{wkg(f.weight_now)}</b> кг")]
+        if f.weight_before:
+            change = f.weight_change or 0.0     # −0,0 не показываем
+            weight += [("Две недели до того", f"{wkg(f.weight_before)} кг"),
+                       ("Разница", f"{wkg(change, sign=bool(change))} кг")]
+        parts.append(_rows(weight))
+    return "".join([*parts, f"<p>📌 <b>На неделю:</b> {_week_tip(note)}</p>"])

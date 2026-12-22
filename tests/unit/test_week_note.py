@@ -5,12 +5,14 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from aiogram.types import Message
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import InputRichMessage, Message
 
 from app.application.assistant import Assistant
 from app.application.body_scans import BodyScanService
@@ -19,9 +21,10 @@ from app.application.stats_service import StatsService
 from app.application.week_note import WeekNoteService
 from app.application.weight_service import WeightService
 from app.bot import handlers, reminders
-from app.bot.formatters import _runs, format_week_note
+from app.bot.formatters import _runs, format_week_note, week_note_rich
 from app.bot.keyboards import week_goal_keyboard
-from app.domain.goals import Goal
+from app.bot.ui.kit import ROW_NARROW, SAFE, lines_of, text_width
+from app.domain.goals import Goal, set_kcal
 from app.domain.value_objects import Macros
 from tests.conftest import _FakeDb
 from tests.fakes import (
@@ -84,13 +87,20 @@ class World:
 
 
 class Bot:
-    def __init__(self, broken: tuple[int, ...] = ()) -> None:
+    def __init__(self, broken: tuple[int, ...] = (), *, no_rich: bool = False) -> None:
         self.sent: list[tuple[int, str, object]] = []
-        self.broken = broken
+        self.broken, self.no_rich = broken, no_rich
 
-    async def send_message(self, chat_id: int, text: str, **kw: object) -> None:
+    async def send_rich_message(self, chat_id: int, rich_message: InputRichMessage,
+                                reply_markup: object = None) -> None:
         if chat_id in self.broken:
             raise OSError("сеть")
+        if self.no_rich:
+            raise TelegramBadRequest(method=None, message="can't parse")  # type: ignore[arg-type]
+        assert rich_message.skip_entity_detection          # ПРАВИЛО 6 кита
+        self.sent.append((chat_id, rich_message.html, reply_markup))
+
+    async def send_message(self, chat_id: int, text: str, **kw: object) -> None:
         self.sent.append((chat_id, text, kw.get("reply_markup")))
 
 
@@ -199,6 +209,67 @@ async def test_не_воскресенье_или_рано(now: datetime) -> Non
     await w.person()
     await _tick(w, bot)
     assert bot.sent == []
+
+
+def _wide(html: str) -> list[tuple[float, str]]:
+    """Что не влезет (ПРАВИЛО 4 кита): заголовки и строки таблиц — в узкий пузырь 320 px,
+    бары — в потолок кита (перебор длиннее трека и на узком экране переносится всегда)."""
+    heads = [(text_width(body) * {"h2": 1.5, "h3": 1.25}[tag], body, ROW_NARROW)
+             for tag, body in re.findall(r"<(h[23])>(.*?)</\1>", html, re.S)]
+    rows = [(text_width(" ".join(re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S))), tr, ROW_NARROW)
+            for tr in re.findall(r"<tr>(.*?)</tr>", html, re.S)]
+    bars = [(text_width(ln), ln, SAFE) for ln in lines_of(html) if "tg-emoji" in ln]
+    assert heads and bars
+    return [(w, ln) for w, ln, limit in heads + rows + bars if w > limit]
+
+
+async def test_rich_вид_с_предложением_и_без() -> None:
+    """AC-364: вердикт h2, бары на своих строках, таблица веса; у предложения — таблица цели."""
+    w = World()
+    lower = await w.week_note_for(None).build(await w.person())
+    assert lower is not None and lower.verdict == "lower"
+    html = week_note_rich(lower)
+    assert html.startswith("<h3>🧭 Итог недели · 13–19.12</h3><h2>Пора снизить цель</h2><p>")
+    for cell in ("🎯 Цель сейчас", "2\u202f095 ккал", "<b>1\u202f899</b> ккал", "200 → 151 г",
+                 "Белок и жир", "⚖️ Вес за 7 дней", "<b>86,5</b> кг", "Разница", ">0,0 кг<"):
+        assert cell in html, cell
+    assert "Режим" not in html and html.count("<table striped>") == 2
+    assert "полных дней 7 из 7" in html and html.count("<br><tg-emoji") == 2  # два бара
+    assert not re.search(r"<td[^>]*>[^<]*<tg-emoji", html)                  # бара в ячейке нет
+    assert html.endswith("<p>📌 <b>На неделю:</b> ничего нового, продолжай так же.</p>")
+    assert _wide(html) == []
+    # то же, что простым текстом: причина и дело слово в слово
+    plain = format_week_note(lower)
+    assert plain.split("\n")[5] in html and plain.split("\n")[-1].removeprefix("<b>") in html
+
+    w2 = World()
+    big = {date(2026, 12, 9): 3500.0, date(2026, 12, 10): 3400.0, date(2026, 12, 11): 3341.0}
+    keep = await w2.week_note_for(None).build(await w2.person(protein=153, feast=big, kg=None))
+    assert keep is not None and keep.proposed is None
+    html = week_note_rich(keep)
+    assert "<h2>Цель не меняй</h2>" in html and "<table" not in html       # ни цели, ни веса
+    assert _wide(html) == []
+    finish = replace(lower, verdict="finish", reason="fat",
+                     facts=replace(lower.facts, fat_pct=11.8, target_fat_pct=12,
+                                   weight_before=None),
+                     proposed=set_kcal(replace(CUT, target="maintain"), 2300))
+    html = week_note_rich(finish)
+    assert "<h2>Жир дошёл до цели</h2>" in html and ">поддержание<" in html
+    assert "200 → 251 г" in html and "Разница" not in html and _wide(html) == []
+    over = replace(lower, facts=replace(lower.facts, kcal=4200, protein=40))
+    assert _wide(week_note_rich(over)) == [] and "…" in week_note_rich(over)
+
+
+async def test_rich_не_принят_шлём_текстом() -> None:
+    """AC-364: отказ Telegram — тот же вывод текстом и с той же кнопкой, один раз."""
+    w, bot = World(), Bot(no_rich=True)
+    await w.person()
+    await _tick(w, bot)
+    await _tick(w, bot)
+    assert len(bot.sent) == 1
+    chat, text, markup = bot.sent[0]
+    assert chat == 7 and text.startswith("🧭 <b>Неделя 13–19.12: пора снизить цель</b>")
+    assert markup.inline_keyboard[0][0].callback_data == "wkgoal:2095:1899:cut"  # type: ignore[attr-defined]
 
 
 async def test_дневник_не_ведут_молчим() -> None:

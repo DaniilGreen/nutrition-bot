@@ -16,19 +16,21 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import BufferedInputFile, InputRichMessage
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.body_scans import FRESH_DAYS
 from app.application.entities import User
 from app.bot import shots
-from app.bot.formatters import format_week_note
+from app.bot.formatters import format_week_note, week_note_rich
 from app.bot.keyboards import week_goal_keyboard
 from app.bot.ui import gather, screens
 from app.bot.widgets import evening, live
 from app.container import Container
 from app.domain.prefs import day_start
 from app.domain.timeframe import local_date, reminder_due
+from app.domain.week_note import Note
 
 
 def _local_date(moment: datetime | None, tzname: str) -> date | None:
@@ -87,6 +89,21 @@ WEEK_HOUR = 20
 SUNDAY = 6
 
 
+async def send_week_note(bot: Bot, chat_id: int, note: Note) -> None:
+    """Вывод недели Rich-сообщением; разметку не приняли — тем же выводом, но текстом.
+    Запасной путь — только на отказ Telegram: при сбое сети сообщение могло дойти."""
+    markup = week_goal_keyboard(note)
+    try:
+        await bot.send_rich_message(
+            chat_id=chat_id, reply_markup=markup,
+            rich_message=InputRichMessage(html=week_note_rich(note), skip_entity_detection=True),
+        )
+    except TelegramBadRequest as exc:
+        logger.warning("week note: rich не принят (%s) — шлю текстом", exc)
+        await bot.send_message(chat_id, format_week_note(note), parse_mode="HTML",
+                               reply_markup=markup)
+
+
 async def _week_note(bot: Bot, container: Container, session: AsyncSession, user: User) -> None:
     """Вывод недели (FR-53). Отметка — до расчёта и отправки: сбой стоит одного пропущенного
     вывода, а не повтора каждую минуту до полуночи; остальным людям он не мешает."""
@@ -97,8 +114,7 @@ async def _week_note(bot: Bot, container: Container, session: AsyncSession, user
         note = await service.build(user)
         await session.commit()
         if note is not None:
-            await bot.send_message(user.telegram_id, format_week_note(note), parse_mode="HTML",
-                                   reply_markup=week_goal_keyboard(note))
+            await send_week_note(bot, user.telegram_id, note)
     except Exception:
         await session.rollback()
         logger.exception("week note failed: user %s", user.id)
