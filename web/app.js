@@ -3183,7 +3183,7 @@
       dropKey(wid);
       var d = r.delta_kg;
       if (state.sheet && state.sheet.kind === 'weight') closeSheet();
-      toast('Записал ' + n(r.weight_kg, 1) + ' кг' +
+      toast('Записал вес ' + n(r.weight_kg, 1) + ' кг' +
             (d ? ' · ' + (d > 0 ? '+' : '') + n(d, 1) + ' кг' : ''));
       renderTotals();
     }).catch(function (e) { toast(e.message, true); });
@@ -3913,9 +3913,8 @@
         '<circle cx="12" cy="13" r="3.4"/></svg></button>' +
       '<input id="say" type="text" inputmode="text" autocomplete="off" ' +
         'placeholder="' + (writeDay()
-          ? esc('Еда за ' + (state.lastDay ? title(state.lastDay).toLowerCase() : 'тот день') +
-            ' — текстом или голосом')
-          : 'Что ешь? Можно голосом') +
+          ? esc('Еда за ' + (state.lastDay ? title(state.lastDay).toLowerCase() : 'тот день'))
+          : 'Что ешь? Или голосом') +
         '" value="' + esc(state.text || '') + '">' +
       /* Стрелка в разметке всегда, на вводе только переключается видимость (MA-INV-85):
          подмена поля на первом символе рвала набор клавиатуры, и буква пропадала. */
@@ -3980,10 +3979,12 @@
       if (state.tab !== 'day') return;
       /* Вставляем строку чипов на место, а не перерисовкой всего дня: та
          ходила в API заново и мигала экраном ради оформления. */
-      var old = document.querySelector('.chips');
-      var html = chips();
-      if (old) { old.outerHTML = html; return; }
+      /* Только строка сразу под полем ввода: первый `.chips` на экране без «частого» —
+         это кнопки «Добора дня», и замена стирала выход из карточки (MA-INV-38). */
       var c = document.querySelector('.composer');
+      var old = c && c.nextElementSibling;
+      var html = chips();
+      if (old && old.classList.contains('chips')) { old.outerHTML = html; return; }
       if (c && html) c.insertAdjacentHTML('afterend', html);
     }).catch(function () {});
   }
@@ -4887,7 +4888,7 @@
       state.scan = { card: res, edits: {}, confirmed: false };
     } else if (res.kind === 'weight') {
       var d = res.delta_kg;
-      toast('Вес ' + n(res.weight_kg, 1) + ' кг' +
+      toast('Записал вес ' + n(res.weight_kg, 1) + ' кг' +
             (d ? ' · ' + (d > 0 ? '+' : '') + n(d, 1) + ' кг' : ''));
     } else if (res.kind === 'item_removed') {
       /* Коррекция сработала и база изменилась — красный «Не понял» здесь
