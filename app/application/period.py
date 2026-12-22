@@ -8,16 +8,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from zoneinfo import ZoneInfo
 
 from app.application.assistant import Assistant
-from app.application.entities import Meal, User
+from app.application.entities import Meal, User, WeightLog
 from app.application.ports import ProductRepo, UserRepo
 from app.application.stats_service import _require_id
 from app.clock import Clock, utcnow
 from app.domain import checks as chk
 from app.domain import period as per
+from app.domain import weight_line as wl
 from app.domain.categories import KEYS, classify
-from app.domain.maintenance import Maintenance
+from app.domain.maintenance import MORNING_BEFORE, Maintenance
 from app.domain.prefs import day_start
 from app.domain.timeframe import local_date
 from app.domain.zones import Zones
@@ -53,6 +55,10 @@ class PeriodReport:
     daily: list[per.Day]
     # Находки тех же суток, что и период: «Точность» делит их на ккал периода (AC-345).
     period_checks: list[chk.Check] = field(default_factory=list)
+    # D-113: линия тренда веса по всей истории и последнее взвешивание как записано.
+    line: list[wl.Point] = field(default_factory=list)
+    last_weight: WeightLog | None = None
+    weighins: int = 0                    # дней со взвешиванием с начала периода по сегодня
 
 
 def _views(meals: list[Meal], names: dict[int, str]) -> list[chk.MealView]:
@@ -136,8 +142,9 @@ class PeriodService:
         start_h = day_start(user.ui_prefs)
         cur = [x for x in meals if local_date(x.eaten_at, user.timezone, start_h) >= start]
         daily = await self._days(user, prev, end, meals)
-        logs = (await self._a.weight_trend(user, 400)).logs
+        line, logs = await self.weight_line(user)
         weights = [(local_date(w.measured_at, user.timezone, start_h), w.weight_kg) for w in logs]
+        weighed = {d for d, _ in weights if d >= start}
         now = per.summarize(daily[days:], z, weights)
         before = per.summarize(daily[:days], z, weights)
         cats, alcohol_days = _categories(cur, user.timezone, start_h)
@@ -148,7 +155,23 @@ class PeriodService:
             # Тот же список, что у экрана «Проверь записи»: 30 дней по сегодня при любом периоде.
             sober_days=days - alcohol_days, checks=await self.checks(user),
             daily=daily[days:], period_checks=await self._checks(user, cur),
+            line=line, last_weight=logs[-1] if logs else None, weighins=len(weighed),
         )
+
+    async def weight_line(
+        self, user: User, limit: int = 400
+    ) -> tuple[list[wl.Point], list[WeightLog]]:
+        """Линия тренда веса (D-113) и взвешивания старые → новые. Утро — как у тренда для
+        поддержания (D-112): от начала суток до 12:00 по местному времени."""
+        logs = sorted((await self._a.weight_trend(user, limit)).logs, key=lambda x: x.measured_at)
+        start_h = day_start(user.ui_prefs)
+        tz = ZoneInfo(user.timezone)
+        pts = [(local_date(x.measured_at, user.timezone, start_h), x.weight_kg,
+                start_h <= x.measured_at.astimezone(tz).hour < MORNING_BEFORE) for x in logs]
+        return wl.line(wl.day_values(pts)), logs
+
+    def today(self, user: User) -> date:
+        return self._yesterday(user) + timedelta(days=1)
 
     async def checks(self, user: User, days: int = CHECK_DAYS) -> list[chk.Check]:
         end = self._yesterday(user) + timedelta(days=1)   # сегодняшние записи тоже проверяем

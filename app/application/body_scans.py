@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -20,6 +20,7 @@ from app.domain import energy
 from app.domain import maintenance as maint
 from app.domain.body_scan import (
     EXTRA_FIELDS,
+    FAT_NORM,
     LEAN_SHARE_WARN,
     SEGMENT_FIELDS,
     BodyScan,
@@ -103,6 +104,24 @@ class Overview:
     formula_bmr: float | None = None
     inbody_bmr: float | None = None
     burn_kcal: float | None = None
+    # D-113: шкала «Жир» на «Итогах» и таблица «между замерами InBody»
+    fat_norm: tuple[float, float] | None = None
+    target_fat_pct: float | None = None
+    between: list[Between] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Between:
+    """Отрезок между замерами InBody (D-113, AC-352): ел по дневнику, что сделало тело, расход.
+    `end` None — открытый отрезок с последнего замера по вчера, замера в конце ещё нет."""
+    start: date
+    end: date | None
+    days: int
+    logged_days: int
+    intake_kcal: float
+    fat_kg: float | None = None
+    lean_kg: float | None = None
+    spend: energy.Expenditure | None = None
 
 
 def from_reading(
@@ -316,6 +335,45 @@ class BodyScanService:
             d_lean_kg=last.fat_free_kg - first.fat_free_kg,
         )
 
+    async def _between(self, user: User, scans: list[BodyScan]) -> list[Between]:
+        """Отрезки между соседними замерами и открытый с последнего — по вчера (AC-352).
+        День замера относится к следующему отрезку, как у реального расхода (`_spend`)."""
+        if len(scans) < 2:
+            return []
+        zone, start_h = user.timezone, day_start(user.ui_prefs)
+        marks = [local_date(s.measured_at, zone, start_h) for s in scans]
+        today = local_date(self._clock(), zone, start_h)
+        span = [marks[0] + timedelta(days=i) for i in range((today - marks[0]).days)]
+        if not span:
+            return []
+        eaten = await self._stats.kcal_by_day(user, span[0], span[-1])
+        goals = await self._stats.goals_by_day(user, span)
+        full = {d: k for d, k in eaten.items()
+                if k > 0 and k >= energy.FULL_DAY_SHARE * goals.get(d, 0)}
+
+        def cut(d0: date, d1: date) -> tuple[int, list[float]]:
+            days = (d1 - d0).days
+            return days, [full[d0 + timedelta(days=i)] for i in range(days)
+                          if d0 + timedelta(days=i) in full]
+
+        out: list[Between] = []
+        for a, b, d0, d1 in zip(scans, scans[1:], marks, marks[1:], strict=False):
+            days, ks = cut(d0, d1)
+            if days <= 0:
+                continue
+            d_fat, d_lean = b.body_fat_kg - a.body_fat_kg, b.fat_free_kg - a.fat_free_kg
+            out.append(Between(
+                d0, d1, days, len(ks), round(sum(ks) / len(ks)) if ks else 0.0,
+                round(d_fat, 1), round(d_lean, 1),
+                energy.expenditure(days=days, logged_days=len(ks), logged_kcal_total=sum(ks),
+                                   d_fat_kg=d_fat, d_lean_kg=d_lean),
+            ))
+        days, ks = cut(marks[-1], today)
+        if days > 0:
+            out.append(Between(marks[-1], None, days, len(ks),
+                               round(sum(ks) / len(ks)) if ks else 0.0))
+        return out
+
     async def maintenance(self, user: User) -> maint.Maintenance | None:
         """Поддержание для зон дня (D-106, D-107): замер InBody и тренд весов по правилу
         `maint.choose`. Замер — реальный расход (`energy`, погрешность ≤ 250) или обмен свежего
@@ -464,6 +522,8 @@ class BodyScanService:
                 since = d0
 
         return Overview(
+            fat_norm=FAT_NORM.get(last.sex or ""), target_fat_pct=target,
+            between=await self._between(user, scans),
             scans=scans, last_change=last_change, lean_warning=lean_warn,
             diary=diary, diary_since=since, spend=spend,
             proposal=await self.proposal(user, spend) if stale <= FRESH_DAYS else None,

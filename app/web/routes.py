@@ -102,6 +102,7 @@ from app.web.schemas import (
     session_json,
     user_json,
     week_json,
+    weight_line_json,
 )
 
 log = logging.getLogger(__name__)
@@ -908,15 +909,15 @@ async def series(
 
 @router.get("/stats/weight")
 async def weight(
-    user: CurrentUser, assistant: CurrentAssistant, limit: int = 30
+    user: CurrentUser, svc: CurrentPeriod, limit: int = 30
 ) -> dict[str, Any]:
-    """Замеры веса, старые→новые. Мусорные значения отсекает use-case."""
+    """Взвешивания старые → новые и линия тренда (D-113). Мусорные значения отсекает use-case."""
     if not 1 <= limit <= 365:
         raise bad_request("bad_range", "От 1 до 365 замеров.")
-    trend = await assistant.weight_trend(user, limit)
+    line, logs = await svc.weight_line(user, limit)
     tz = ZoneInfo(user.timezone)
-    logs = sorted(trend.logs, key=lambda log: log.measured_at)
     return {
+        **weight_line_json(line, logs, svc.today(user)),
         "points": [
             {
                 # id нужен, чтобы замер можно было удалить: без него опечатку

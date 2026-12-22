@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+from datetime import date, timedelta
 from math import ceil
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -15,11 +16,12 @@ from app.application.entities import Meal, MealItem, User
 from app.application.period import PeriodReport
 from app.application.results import MealSession
 from app.domain import energy
+from app.domain import weight_line as wl
 from app.domain.body_scan import SEGMENTS, BodyScan, Change
 from app.domain.checks import Check
 from app.domain.goals import ACTIVITY_FACTORS, TARGET_FACTORS, Goal, Remaining
 from app.domain.maintenance import MIN_WEIGHINS, TRUST_WEIGHINS, Maintenance
-from app.domain.period import Summary, word
+from app.domain.period import THRESHOLDS, Summary, word
 from app.domain.timeframe import local_date
 from app.domain.week import WeekBalance
 from app.domain.zones import Zones, week_tone, zones_json
@@ -304,6 +306,18 @@ def overview_json(o: Overview, tz: str, photos: dict[int, int] | None = None) ->
             "target_pct": o.forecast.target_pct,
             "months": o.forecast.months,
         },
+        # D-113: шкала «Жир» и таблица «между замерами InBody»
+        "fat_norm": list(o.fat_norm) if o.fat_norm else None,
+        "target_fat_pct": o.target_fat_pct,
+        "between": [
+            {"from": b.start.isoformat(), "to": b.end.isoformat() if b.end else None,
+             "days": b.days, "logged_days": b.logged_days, "intake_kcal": b.intake_kcal,
+             "fat_kg": b.fat_kg, "lean_kg": b.lean_kg,
+             "spend": None if b.spend is None else {
+                 "verdict": b.spend.verdict, "tdee_kcal": b.spend.tdee_kcal,
+                 "error_kcal": b.spend.error_kcal}}
+            for b in o.between
+        ],
     }
 
 
@@ -378,10 +392,13 @@ def contributors(r: PeriodReport) -> list[dict[str, Any]]:
     checked = sum(abs(c.delta_kcal or 0) for c in r.period_checks)
     acc = 1 - checked / r.total_kcal if r.total_kcal else 1.0
     prot = (s.protein_per_day or 0) / r.goal_protein if r.goal_protein else 1.0
+    # D-113: начало зоны нормы на шкале «Белок» — порог слова «Хорошо»
+    norm_from = round(THRESHOLDS["protein"][0] * r.goal_protein)
     rows = [
         ("zone", in_zone / full if s.full_days else 0.0,
          {"days": in_zone, "full_days": s.full_days, "zone": own}),
-        ("protein", min(prot, 1.0), {"grams": s.protein_per_day, "goal": r.goal_protein}),
+        ("protein", min(prot, 1.0),
+         {"grams": s.protein_per_day, "goal": r.goal_protein, "norm_from": norm_from}),
         ("complete", s.full_days / s.days,
          {"full_days": s.full_days, "days": s.days, "partial": s.counts["partial"],
           "empty": s.counts["empty"]}),
@@ -389,6 +406,80 @@ def contributors(r: PeriodReport) -> list[dict[str, Any]]:
         ("sober", r.sober_days / s.days, {"days": r.sober_days, "of": s.days}),
     ]
     return [{"key": k, "share": round(v, 3), "word": word(k, v), **extra} for k, v, extra in rows]
+
+
+def weight_json(r: PeriodReport) -> dict[str, Any] | None:
+    """Герой «Вес» (D-113): тренд на последний день со взвешиванием, разница за период и само
+    последнее взвешивание как записано. Линии нет — None."""
+    if not r.line:
+        return None
+    now = r.line[-1]
+    last = r.last_weight
+    return {
+        "kg": round(now.kg, 1), "date": now.day.isoformat(),
+        "delta_kg": wl.change(r.line, r.now.start), "weighins": r.weighins,
+        "raw_kg": last.weight_kg if last else None,
+    }
+
+
+WEIGHT_RANGES = (30, 90, 180)
+
+
+def weight_line_json(line: list[wl.Point], logs: list[Any], today: date) -> dict[str, Any]:
+    """Линия тренда для графиков и разница за 1 / 3 / 6 месяцев и всё время (D-113, AC-350)."""
+    if not line:
+        return {"trend": [], "now": None, "ranges": {}}
+    ranges: dict[str, float | None] = {
+        str(d): wl.change(line, today - timedelta(days=d)) for d in WEIGHT_RANGES}
+    ranges["all"] = wl.change(line, line[0].day)
+    last = logs[-1] if logs else None
+    return {
+        "trend": [{"date": p.day.isoformat(), "kg": p.kg,
+                   **({"restart": True} if p.restart else {})} for p in line],
+        "now": {"kg": round(line[-1].kg, 1), "date": line[-1].day.isoformat(),
+                "raw_kg": last.weight_kg if last else None},
+        "ranges": ranges,
+    }
+
+
+KCAL_SCALE_MIN = 600
+
+
+def kcal_scale(r: PeriodReport) -> int:
+    """Полуширина шкалы «Калории» (D-113), ккал в день: не меньше 600, и маркер с усом
+    помещаются целиком. Шаг — 100."""
+    d = abs(r.now.delta_per_day or 0.0)
+    err = r.maintenance.error if r.maintenance else 0.0
+    return max(KCAL_SCALE_MIN, ceil((d + err + 100) / 100) * 100)
+
+
+LOOK_MAX = 3
+LOOK_PARTS = ("complete", "accuracy", "sober")
+
+
+def look(r: PeriodReport) -> list[dict[str, Any]]:
+    """«Посмотреть» (D-113, AC-351): только исключения, не больше трёх, по порядку важности."""
+    out: list[dict[str, Any]] = []
+    m, z, s = r.maintenance, r.zones, r.now
+    t = m.trend if m else None
+    if m is not None and m.diverged and m.body is not None and t is not None and t.estimate:
+        out.append({"key": "diverged", "trend_kcal": t.estimate.kcal, "body_kcal": m.body.kcal,
+                    "body_source": m.body.source})
+    if z.goal_off:
+        out.append({"key": "goal_off", "goal_kcal": round(z.goal_kcal or 0),
+                    "goal_zone": z.goal_zone, "cut_below": round(z.cut_below),
+                    "bulk_above": round(z.bulk_above)})
+    if r.checks:
+        out.append({"key": "checks", "count": len(r.checks),
+                    "kcal": round(sum(abs(c.delta_kcal or 0) for c in r.checks))})
+    if s.agrees is False:
+        out.append({"key": "diary", "scale_kg": s.scale_kg, "diary_kg": s.diary_kg})
+    if t is not None and t.weighins >= 4 and 2 * t.daytime > t.weighins:
+        out.append({"key": "daytime", "daytime": t.daytime, "weighins": t.weighins})
+    for c in contributors(r):
+        if c["key"] in LOOK_PARTS and c["word"] == "attention":
+            out.append({"key": "part", "part": c["key"], "share": c["share"]})
+    return out[:LOOK_MAX]
 
 
 def period_json(
@@ -414,6 +505,9 @@ def period_json(
             for c in r.categories
         ],
         "contributors": contributors(r),
+        "weight": weight_json(r),
+        "kcal_scale": kcal_scale(r),
+        "look": look(r),
         "checks": {
             "count": len(r.checks),
             "kcal": round(sum(abs(c.delta_kcal or 0) for c in r.checks)),
