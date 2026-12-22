@@ -45,6 +45,17 @@ class Zones:
     target: str         # cut | maintain | bulk
     source: str = "goal"
     diverged: bool = False  # D-107: замер и весы разошлись, взяты весы
+    goal_kcal: float | None = None  # D-112: дневная цель — чтобы сказать, если она вне своей зоны
+
+    @property
+    def goal_zone(self) -> Zone | None:
+        return None if self.goal_kcal is None else self.zone(self.goal_kcal)
+
+    @property
+    def goal_off(self) -> bool:
+        """Цель похудеть, а сама цель не в жиросжигании (или набрать — не в наборе)."""
+        g = self.goal_zone
+        return g is not None and self.target in ("cut", "bulk") and g != self.target
 
     def zone(self, kcal: float) -> Zone:
         if kcal < self.cut_below:
@@ -85,7 +96,8 @@ def zones(
         maintain_kcal, source = from_goal(goal_kcal, t), "goal"
     m = round(maintain_kcal)
     ok = source in SOURCES
-    return Zones(m, m - BAND, m + BAND, t, source if ok else "goal", diverged and ok)
+    return Zones(m, m - BAND, m + BAND, t, source if ok else "goal", diverged and ok,
+                 float(goal_kcal))
 
 
 def week_tone(z: Zones | None, w: WeekBalance) -> Tone | None:
@@ -102,7 +114,8 @@ def zones_json(z: Zones | None) -> dict[str, object] | None:
         return None
     return {"maintain_kcal": z.maintain_kcal, "cut_below": z.cut_below,
             "bulk_above": z.bulk_above, "target": z.target, "source": z.source,
-            "diverged": z.diverged}
+            "diverged": z.diverged, "goal_kcal": z.goal_kcal, "goal_zone": z.goal_zone,
+            "goal_off": z.goal_off}
 
 
 def demo() -> None:
@@ -131,6 +144,13 @@ def demo() -> None:
     assert zones(2000, "cut", 2500, "??").source == "goal"  # type: ignore[union-attr]
     tr = zones(2095, "cut", 2216, "trend", True)
     assert tr is not None and (tr.cut_below, tr.bulk_above, tr.diverged) == (2116, 2316, True)
+    # D-112: цель 2095 при поддержании 2176 — сама в поддержании; при 2570 — в жиросжигании.
+    off = zones(2095, "cut", 2176, "trend")
+    assert off is not None and off.goal_zone == "maintain" and off.goal_off, off
+    on = zones(2095, "cut", 2570, "blend")
+    assert on is not None and on.goal_zone == "cut" and not on.goal_off
+    assert not zones(1800, "maintain").goal_off  # type: ignore[union-attr]
+    assert zones(2300, "bulk", 2400, "energy").goal_off  # type: ignore[union-attr]
     # Неделя — тем же правилом по среднему дню: 2114 при цели 2095 — жиросжигание.
     from types import SimpleNamespace as W
     wk = W(counted_days=1, average_kcal=2114, week_goal_kcal=2095)

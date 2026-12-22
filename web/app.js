@@ -2347,6 +2347,12 @@
 
   function insightCard(p) {
     var w = maintWords(p);
+    /* D-112: цель сама не в своей зоне — сказать прямо, а не ругать дни. */
+    var z = p.zones;
+    if (z && z.goal_off) w = [w[0], w[1] + ' Цель ' + n(z.goal_kcal) + ' — это уже ' +
+      (z.goal_zone === 'maintain' ? 'поддержание: дефицит ниже ' + n(z.cut_below)
+        : z.goal_zone === 'bulk' ? 'набор: поддержание до ' + n(z.bulk_above)
+        : 'дефицит: набор выше ' + n(z.bulk_above)) + '.'];
     return '<section class="card tot-tip"><span class="mic tot-kicker">' + esc(w[0]) + '</span>' +
       '<p style="margin:0">' + esc(w[1]) + '</p>' +
       '<button class="tot-link" data-tv="maint">Почему ' + n(p.zones.maintain_kcal) + ' →</button>' +
@@ -2808,10 +2814,11 @@
     var gap = m && m.gap_kcal != null ? 'Сейчас: ' + n(Math.abs(m.gap_kcal)) + ' при пороге ' +
       n(m.diverge_kcal) + (m.diverged ? '; назад к смеси — ниже ' + n(m.return_kcal) : '') + '.' : '';
     var rules = card(m && m.diverged ? 'Два источника разошлись' : 'Как выбирается число',
-      bands + rule(1, 'Взвешиваний за 6 недель меньше ' + n((t && t.need_weighins) || 6) +
-        ' — берём замер с пометкой «калибруется».') +
+      bands + rule(1, 'Взвешиваний меньше ' + n((t && t.need_weighins) || 6) + ' за ' +
+        n(((t && t.window_days) || 42) / 7) + ' недель — берём замер с пометкой «калибруется».') +
       rule(2, 'Источники сходятся — смесь по точности: у кого полоса уже, у того голос больше.') +
-      rule(3, 'Разошлись больше чем на 2σ — берём тренд весов и показываем пометку.', gap),
+      rule(3, 'Разошлись больше чем на 2σ, а взвешиваний ' + n((t && t.trust_weighins) || 12) +
+        ' и больше — берём тренд весов и показываем пометку. Меньше — остаётся смесь.', gap),
       w[1]);
     var zones = '<div class="mic note" style="margin:var(--s-3) 4px 0">' + esc('Зоны: жиросжигание ниже ' +
       n(z.cut_below) + ', поддержание ' + n(z.cut_below) + '–' + n(z.bulk_above) +

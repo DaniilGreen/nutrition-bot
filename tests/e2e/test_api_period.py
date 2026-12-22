@@ -163,5 +163,6 @@ async def test_поддержание_в_ответе(client, fake_container):
         r = (await c.get("/api/stats/period?days=30", headers=_hdr())).json()
     m = r["maintenance"]
     assert m["source"] == "trend" and m["body"] is None and not m["diverged"]
-    assert m["trend"]["weighins"] == 7 and m["trend"]["window_days"] == 42
+    # D-112: взвешиваний меньше 12 — окно растёт до 84 дней.
+    assert m["trend"]["weighins"] == 7 and m["trend"]["window_days"] == 84
     assert 2080 <= m["kcal"] <= 2120 and r["zones"]["source"] == "trend"

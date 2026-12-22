@@ -196,12 +196,20 @@ async def test_поддержание_по_весам_и_гистерезис() 
     m = await s.maintenance(user)
     assert m is not None and m.source == "blend" and not m.diverged, m
     assert 2125 < m.kcal < 2410 and user.maint_mode == "blend"
-    # Вес растёт 0,3 кг/нед при том же дневнике → по весам ~1794, разрыв 616 > 2σ: весы.
-    up = [(d, 86.0 + 0.043 * (24 - d)) for d in (1, 4, 8, 12, 16, 20, 24)]
+    # Вес растёт 0,3 кг/нед при том же дневнике → по весам ~1794, разрыв 616 > 2σ. Семь
+    # взвешиваний — весы замер не перебивают, смесь (D-112, AC-343); двенадцать — весы и пометка.
+    up7 = [(d, 86.0 + 0.043 * (24 - d)) for d in (1, 4, 8, 12, 16, 20, 24)]
+    s = _service([first, SCAN], now, 2125)
+    _weighed(s, now, up7)
+    b7 = await s.maintenance(user)
+    assert b7 is not None and b7.source == "blend" and not b7.diverged, b7
+    assert b7.trend is not None and b7.trend.window_days == 84, b7.trend
+    up = [(d, 86.0 + 0.043 * (24 - d)) for d in (1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 24)]
     s = _service([first, SCAN], now, 2125)
     _weighed(s, now, up)
     d = await s.maintenance(user)
     assert d is not None and d.source == "trend" and d.diverged and 1780 <= d.kcal <= 1810, d
+    assert d.trend is not None and d.trend.window_days == 42
     assert user.maint_mode == "trend"
     z = zones(2095, "cut", d.kcal, d.source, d.diverged)
     assert z is not None and zones_json_ok(z)
@@ -215,6 +223,37 @@ async def test_поддержание_по_весам_и_гистерезис() 
     _weighed(s, now, flat)
     t = await s.maintenance(user)
     assert t is not None and t.source == "trend" and not t.diverged
+
+
+async def test_поддержание_владельца_после_d112() -> None:
+    """AC-342 (D-112): 8 взвешиваний за 42 дня, 5 из них днём, праздник в окне — раньше весы
+    перебивали InBody. Окно растёт до 84 дней, дневные взвешивания весят меньше утренних, утро
+    дня побеждает вечер того же дня — и выходит смесь, а цель снова в жиросжигании."""
+    from app.application.entities import WeightLog
+    from app.domain import maintenance as maint
+
+    now = datetime(2026, 12, 22, 7, 0, tzinfo=UTC)   # 14:00 по Вьетнаму
+    user = _user()
+    # (дней назад, час по местному, кг): ряд того же вида, что у владельца (не его записи):
+    # редкие взвешивания, дыра в 3,5 недели, половина — днём или вечером.
+    w = [(84, 10, 91.3), (74, 10, 89.2), (73, 16, 89.9), (66, 9, 88.1), (58, 15, 89.8),
+         (57, 14, 89.6), (31, 16, 87.2), (20, 10, 86.3), (15, 11, 85.5), (14, 13, 86.1),
+         (6, 10, 86.5), (3, 17, 86.9), (1, 10, 86.3), (1, 18, 86.4), (0, 14, 86.8)]
+    s = _service([], now, 2136)
+    day0 = datetime(2026, 12, 22, tzinfo=UTC)
+    for ago, hour, kg in w:
+        s._weights._logs.append(WeightLog(  # noqa: SLF001
+            user_id=1, measured_at=day0 - timedelta(days=ago) + timedelta(hours=hour - 7),
+            weight_kg=kg))
+    t = await s.trend(user)
+    assert t.window_days == 84 and t.weighins == 14 and t.daytime == 7, t
+    assert t.estimate is not None and 2450 <= t.estimate.kcal <= 2560, t
+    m = maint.choose(maint.body_estimate(2740, "energy", 170), t, "trend")
+    assert m is not None and m.source == "blend" and 2540 <= m.kcal <= 2620, m
+    z = zones(2095, "cut", m.kcal, m.source, m.diverged)
+    assert z is not None and z.goal_zone == "cut" and not z.goal_off   # AC-344
+    old = zones(2095, "cut", 2176, "trend", True)
+    assert old is not None and old.goal_zone == "maintain" and old.goal_off
 
 
 def zones_json_ok(z) -> bool:

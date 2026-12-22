@@ -18,7 +18,7 @@ from app.domain import energy
 from app.domain.body_scan import SEGMENTS, BodyScan, Change
 from app.domain.checks import Check
 from app.domain.goals import ACTIVITY_FACTORS, TARGET_FACTORS, Goal, Remaining
-from app.domain.maintenance import MIN_WEIGHINS, TREND_DAYS, Maintenance
+from app.domain.maintenance import MIN_WEIGHINS, TRUST_WEIGHINS, Maintenance
 from app.domain.period import Summary, word
 from app.domain.timeframe import local_date
 from app.domain.week import WeekBalance
@@ -325,7 +325,8 @@ def maintenance_json(m: Maintenance | None) -> dict[str, Any] | None:
             "error": t.estimate.error if t.estimate else None,
             "weighins": t.weighins, "span_days": t.span_days, "full_days": t.full_days,
             "intake_kcal": t.intake_kcal, "slope_kg_week": t.slope_kg_week,
-            "window_days": TREND_DAYS, "need_weighins": MIN_WEIGHINS,
+            "window_days": t.window_days, "need_weighins": MIN_WEIGHINS,
+            "daytime": t.daytime, "trust_weighins": TRUST_WEIGHINS,
         },
         "gap_kcal": m.gap_kcal, "sigma": m.gap_sigma,
         "diverge_kcal": th[0] if th else None, "return_kcal": th[1] if th else None,

@@ -348,24 +348,27 @@ class BodyScanService:
         )
 
     async def trend(self, user: User) -> maint.Trend:
-        """Тренд весов (D-107): взвешивания за 42 дня по сегодня, дневник — полные дни
-        (≥ половины цели) за 42 дня до вчера: сегодняшний день ещё не дописан."""
+        """Тренд весов (D-107, D-112): окно от 42 до 84 дней — пока не наберётся 12 дней со
+        взвешиванием; дневник — полные дни (≥ половины цели) за то же окно до вчера: сегодняшний
+        день ещё не дописан. Утро — с начала дня человека до 12:00 по его часам."""
         zone, start_h = user.timezone, day_start(user.ui_prefs)
+        tz = ZoneInfo(zone)
         today = local_date(self._clock(), zone, start_h)
-        first = today - timedelta(days=maint.TREND_DAYS)
-        days = [first + timedelta(days=i) for i in range(maint.TREND_DAYS)]
-        logs = await self._weights.history(_require_id(user), 200)
+        logs = [log for log in await self._weights.history(_require_id(user), 400)
+                if 20 <= log.weight_kg <= 400]
+        dated = [(local_date(log.measured_at, zone, start_h), log) for log in logs]
+        window = maint.trend_window([(today - d).days for d, _ in dated])
+        first = today - timedelta(days=window)
+        days = [first + timedelta(days=i) for i in range(window)]
         points = [
-            ((local_date(log.measured_at, zone, start_h) - first).days, log.weight_kg)
-            for log in logs
-            if 20 <= log.weight_kg <= 400 and local_date(log.measured_at, zone, start_h) >= first
+            ((d - first).days, log.weight_kg,
+             start_h <= log.measured_at.astimezone(tz).hour < maint.MORNING_BEFORE)
+            for d, log in dated if d >= first
         ]
         eaten = await self._stats.kcal_by_day(user, days[0], days[-1])
         goals = await self._stats.goals_by_day(user, days)
         full = [k for d, k in eaten.items() if k >= energy.FULL_DAY_SHARE * goals.get(d, 0)]
-        return maint.weight_trend(
-            points, intake_kcal=sum(full) / len(full) if full else 0.0, full_days=len(full)
-        )
+        return maint.weight_trend(points, intake=full, window_days=window)
 
     async def proposal(
         self, user: User, spend: energy.Expenditure | None = None
