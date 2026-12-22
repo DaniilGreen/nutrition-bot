@@ -462,6 +462,11 @@ class SqlMealRepo:
         # Один запрос на две панели: «куда уходят калории» и «откуда приходит
         # белок» — это одна и та же выборка, отличается только колонка.
         col = MealItemORM.protein if by == "protein" else MealItemORM.kcal
+        # Позиция без продукта (свои цифры, разовое блюдо) — своя строка по имени. Раньше все
+        # такие склеивались в одну под max(имени): разные блюда — одной строкой с чужим именем (AC-333).
+        loose = case(
+            (MealItemORM.product_id.is_(None), func.lower(func.trim(MealItemORM.name_snapshot)))
+        )
         res = await self._s.execute(
             select(
                 MealItemORM.product_id,
@@ -471,7 +476,7 @@ class SqlMealRepo:
             )
             .join(MealORM, MealORM.id == MealItemORM.meal_id)
             .where(MealORM.user_id == user_id, MealORM.eaten_at >= since)
-            .group_by(MealItemORM.product_id, func.coalesce(MealItemORM.product_id, -1))
+            .group_by(MealItemORM.product_id, loose)
             .order_by(func.sum(col).desc())
             .limit(limit)
         )
@@ -946,19 +951,20 @@ def _photo(o: MealPhotoORM) -> MealPhoto:
     return MealPhoto(
         user_id=o.user_id, kind=o.kind, sha256=o.sha256, path=o.path, size=o.size,
         thumb_path=o.thumb_path, meal_id=o.meal_id, tg_file_id=o.tg_file_id,
-        tg_unique_id=o.tg_unique_id, created_at=o.created_at, id=o.id,
+        tg_unique_id=o.tg_unique_id, created_at=o.created_at, id=o.id, scan_id=o.scan_id,
     )
 
 
 class SqlPhotoRepo:
-    """Снимки у приёмов (D-109)."""
+    """Снимки у приёмов (D-109) и бланки у замеров (D-110)."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._s = session
 
     async def add(self, photo: MealPhoto) -> MealPhoto:
         orm = MealPhotoORM(
-            user_id=photo.user_id, meal_id=photo.meal_id, kind=photo.kind, sha256=photo.sha256,
+            user_id=photo.user_id, meal_id=photo.meal_id, scan_id=photo.scan_id,
+            kind=photo.kind, sha256=photo.sha256,
             path=photo.path, thumb_path=photo.thumb_path, size=photo.size,
             tg_file_id=photo.tg_file_id, tg_unique_id=photo.tg_unique_id,
         )
@@ -976,6 +982,21 @@ class SqlPhotoRepo:
             update(MealPhotoORM).where(MealPhotoORM.id == photo_id).values(meal_id=meal_id)
         )
 
+    async def link_scan(self, photo_id: int, scan_id: int) -> None:
+        await self._s.execute(
+            update(MealPhotoORM).where(MealPhotoORM.id == photo_id).values(scan_id=scan_id)
+        )
+
+    async def by_scans(self, user_id: int, scan_ids: Sequence[int]) -> list[MealPhoto]:
+        if not scan_ids:
+            return []
+        res = await self._s.execute(
+            select(MealPhotoORM)
+            .where(MealPhotoORM.user_id == user_id, MealPhotoORM.scan_id.in_(list(scan_ids)))
+            .order_by(MealPhotoORM.id)
+        )
+        return [_photo(o) for o in res.scalars().all()]
+
     async def by_meals(self, user_id: int, meal_ids: Sequence[int]) -> list[MealPhoto]:
         if not meal_ids:
             return []
@@ -989,7 +1010,8 @@ class SqlPhotoRepo:
     async def orphans(self, before: datetime, limit: int) -> list[MealPhoto]:
         res = await self._s.execute(
             select(MealPhotoORM)
-            .where(MealPhotoORM.meal_id.is_(None), MealPhotoORM.created_at < before)
+            .where(MealPhotoORM.meal_id.is_(None), MealPhotoORM.scan_id.is_(None),
+                   MealPhotoORM.created_at < before)
             .order_by(MealPhotoORM.id).limit(limit)
         )
         return [_photo(o) for o in res.scalars().all()]

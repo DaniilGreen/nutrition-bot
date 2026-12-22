@@ -161,6 +161,32 @@ async def test_вклад_по_белку_на_живой_базе(session):
     assert mine[0][2] != kcal_row[2]            # это разные колонки, а не одна
 
 
+async def test_вклад_без_продукта_не_склеивается_в_одну_строку(session):
+    """AC-333: позиции без продукта — по строке на имя, а не одна общая под max(имени).
+
+    Фейк группировал по имени, SQL — нет: на проде разные блюда шли одной строкой с чужим именем."""
+    u = await _user(session, 900008)
+
+    async def loose(name: str, kcal: float) -> None:
+        m = Macros(kcal=kcal, protein=1, fat=1, carb=1)
+        await SqlMealRepo(session).add(Meal(
+            user_id=u.id, eaten_at=datetime.now(UTC) - timedelta(hours=2),
+            input_type="text", raw_input=name,
+            items=[MealItem(name_snapshot=name, grams=100, macros=m, product_id=None)],
+            source_confidence=1.0, totals=m,
+        ))
+
+    await loose("СКЛ кекс", 300)
+    await loose("скл кекс ", 200)
+    await loose("СКЛ ям", 100)
+    rows = {r[1].strip().lower(): r for r in
+            await SqlMealRepo(session).contributions(u.id, days=30, limit=10)}
+    assert set(rows) == {"скл кекс", "скл ям"}, rows
+    assert (rows["скл кекс"][2], rows["скл кекс"][3]) == (500, 2)
+    assert (rows["скл ям"][2], rows["скл ям"][3]) == (100, 1)
+    assert all(r[0] is None for r in rows.values())
+
+
 async def test_замер_состава_upsert_по_времени_и_удаление(session):
     """MA-INV-51: второй снимок того же бланка обновляет, а не дублирует."""
     u = await _user(session, 900010)
@@ -621,3 +647,29 @@ async def test_снимки_у_приёма_и_сироты(session):
     later = datetime.now(UTC) + timedelta(minutes=1)
     orphans = await repo.orphans(later, 10)
     assert a.id in [x.id for x in orphans] and (await repo.get(a.id)).meal_id is None
+
+
+async def test_бланк_у_замера_и_сирота_после_удаления_замера(session):
+    """AC-334, AC-335 на живой базе: `scan_id` — FK с SET NULL; сирота — без приёма и замера."""
+    from app.application.entities import MealPhoto
+    from app.infrastructure.db.repositories import SqlPhotoRepo
+
+    u = await _user(session, 900042)
+    scan, _ = await SqlBodyScanRepo(session).upsert(
+        BodyScan(measured_at=datetime(2026, 12, 1, 8, 0, tzinfo=UTC), weight_kg=91.8,
+                 body_fat_kg=19.8, fat_free_kg=72.0, user_id=u.id), None)
+    repo = SqlPhotoRepo(session)
+    shot = MealPhoto(user_id=u.id, kind="scan", sha256="b" * 64, path=f"{u.id}/x/b.jpg", size=3)
+    a = await repo.add(shot)
+    b = await repo.add(replace(shot, sha256="c" * 64, path=f"{u.id}/x/c.jpg"))
+    await repo.link_scan(a.id, scan.id)
+    await repo.link_scan(b.id, scan.id)
+    assert [x.id for x in await repo.by_scans(u.id, [scan.id])] == [a.id, b.id]
+    assert await repo.by_scans(u.id + 1, [scan.id]) == []
+    later = datetime.now(UTC) + timedelta(minutes=1)
+    assert a.id not in [x.id for x in await repo.orphans(later, 50)]   # у замера — не сирота
+    await SqlBodyScanRepo(session).delete(u.id, scan.id)
+    session.expire_all()
+    orphans = [x.id for x in await repo.orphans(later, 50)]
+    assert a.id in orphans and b.id in orphans
+    assert (await repo.get(a.id)).scan_id is None

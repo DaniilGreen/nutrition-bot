@@ -117,10 +117,11 @@ class WeightLog:
 
 @dataclass
 class MealPhoto:
-    """Снимок у приёма (D-109): блюдо, этикетка или меню. Файлы — в MEDIA_DIR, тут пути."""
+    """Снимок у приёма (D-109): блюдо, этикетка или меню; бланк InBody — у замера (D-110).
+    Файлы — в MEDIA_DIR, тут пути."""
 
     user_id: int
-    kind: str                # plate | label | menu
+    kind: str                # plate | label | menu | scan
     sha256: str
     path: str                # ‹user›/‹ГГГГ-ММ›/‹sha›.jpg — от корня MEDIA_DIR
     size: int
@@ -130,3 +131,4 @@ class MealPhoto:
     tg_unique_id: str | None = None
     created_at: datetime | None = None
     id: int | None = None
+    scan_id: int | None = None

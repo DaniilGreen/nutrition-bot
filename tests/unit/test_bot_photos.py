@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import io
+from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from aiogram.types import PhotoSize
@@ -13,6 +15,8 @@ from app.application.photos import PhotoService
 from app.application.results import MealLogged
 from app.bot import handlers
 from tests.fakes import InMemoryPhotoRepo, MemoryMedia
+from tests.unit.test_bot_photo import _State
+from tests.unit.test_bot_week_scan import SCAN, _callback
 
 pytestmark = pytest.mark.asyncio
 ME = User(telegram_id=1, name="я", locale="ru", timezone="UTC", id=1)
@@ -69,3 +73,17 @@ async def test_без_сервиса_превью_отменено_и_привя
     meal = SimpleNamespace(id=42)
     await handlers._link_photo(svc, ME, pid, MealLogged(meal=meal, remaining=None))
     assert repo.rows[pid].meal_id == 42
+
+
+async def test_бланк_привязывается_к_сохранённому_замеру():
+    """AC-334 в боте: снимок бланка едет в FSM и на «Сохранить» привязывается к замеру."""
+    repo = InMemoryPhotoRepo()
+    svc = PhotoService(repo, MemoryMedia())
+    pid = await handlers._keep_photo(svc, ME, b"blank", "scan", _size(1280), None)
+    scans = AsyncMock()
+    scans.save.return_value = (replace(SCAN, id=7), False)
+    scans.overview.return_value = SimpleNamespace(proposal=None)
+    state = _State({"scan": SCAN, "date_state": "ok", "photo_id": pid})
+    await handlers.on_scan_btn(_callback("scan:save"), ME, AsyncMock(), state, scans, svc)
+    assert repo.rows[pid].scan_id == 7 and repo.rows[pid].meal_id is None
+    assert state.cleared

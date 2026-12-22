@@ -43,6 +43,7 @@ from app.application.meal_service import (
     SnapshotStale,
     meal_fingerprint,
 )
+from app.application.photos import PhotoService
 from app.application.results import (
     BodyScanRead,
     ClarificationNeeded,
@@ -447,8 +448,8 @@ async def log_photo(
         shot = await photos.keep(user, image, "plate")
         token = drafts.put(_uid(user), result.reading, 0, "фото", "photo", offset, photo_id=shot)
         out = _plate_json(result, token)
-    elif isinstance(result, BodyScanRead):
-        out = await _scan_draft(request, user, scans, result)   # бланк не приём: не храним
+    elif isinstance(result, BodyScanRead):   # бланк — к замеру на «Сохранить» (D-110)
+        out = await _scan_draft(request, user, scans, result, photos=photos, image=image)
     else:
         if isinstance(result, MealLogged):   # FR-38: меню записано сразу — и снимок к нему
             await photos.keep(user, image, "menu", meal_id=result.meal.id)
@@ -523,16 +524,17 @@ _SCAN_REFUSAL = {
 
 async def _scan_draft(
     request: Request, user: User, scans: BodyScanService, result: BodyScanRead,
-    *, token: str | None = None,
+    *, token: str | None = None, photos: PhotoService | None = None, image: bytes = b"",
 ) -> dict[str, Any]:
     scan, date_state, reason = from_reading(result.reading, user.timezone)
-    if scan is None:
+    if scan is None:   # бланк без чисел не хранится: ему не к чему привязаться (D-110)
         return {"kind": "unknown", "message": _SCAN_REFUSAL[reason or "no_numbers"]}
     check = await scans.check(user, scan, date_state=date_state)
     if token is None:
+        shot = await photos.keep(user, image, "scan") if photos is not None else None
         token = request.app.state.drafts.put(
             _uid(user), {"scan": check.scan, "date_state": date_state, "read": check.scan},
-            0, "бланк", "scan",
+            0, "бланк", "scan", photo_id=shot,
         )
     return scan_check_json(check, token, user.timezone)
 
@@ -634,7 +636,7 @@ async def check_scan(
 @router.post("/body-scans")
 async def save_scan(
     body: dict[str, Any], user: CurrentUser, request: Request, scans: CurrentScans,
-    assistant: CurrentAssistant, idem: CurrentIdem,
+    assistant: CurrentAssistant, idem: CurrentIdem, photos: CurrentPhotos,
 ) -> dict[str, Any]:
     """Сохранить замер с карточки (§6.24). Поля — правки человека поверх прочитанного."""
     if idem.replay is not None:
@@ -663,10 +665,12 @@ async def save_scan(
         raise ApiError(400, "scan_mismatch",
                        "Отмеченные числа не сходятся с остальными — сверь с бланком.") from exc
     drafts.take(token, _uid(user))
+    await photos.link_scan(user, draft.photo_id, saved.id)
+    shot = (await photos.by_scans(user, [saved.id])).get(saved.id) if saved.id else None
     overview = await scans.overview(user)
     out = {
         "kind": "body_scan_saved",
-        "scan": scan_json(saved, user.timezone),
+        "scan": scan_json(saved, user.timezone, shot),
         "updated": updated,
         "proposal": proposal_json(overview.proposal),
     }
@@ -674,9 +678,13 @@ async def save_scan(
 
 
 @router.get("/body-scans")
-async def list_scans(user: CurrentUser, scans: CurrentScans) -> dict[str, Any]:
-    """Всё для «Итогов → Состав тела» и настроек (§6.24)."""
-    return overview_json(await scans.overview(user), user.timezone)
+async def list_scans(
+    user: CurrentUser, scans: CurrentScans, photos: CurrentPhotos,
+) -> dict[str, Any]:
+    """Всё для «Итогов → Состав тела» и настроек (§6.24); у замера — снимок бланка (D-110)."""
+    o = await scans.overview(user)
+    shots = await photos.by_scans(user, [s.id for s in o.scans if s.id])
+    return overview_json(o, user.timezone, shots)
 
 
 @router.delete("/body-scans/{scan_id}")

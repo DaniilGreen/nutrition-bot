@@ -321,6 +321,9 @@ nav button[aria-current="page"]{color:var(--accent)}
 .attn{margin-top:var(--s-3);padding:var(--s-2) var(--s-3);box-shadow:inset 3px 0 0 var(--accent);
   font-size:var(--f-caption);line-height:1.5;max-width:620px}
 .scanlist{margin-top:var(--s-3);max-width:520px}
+.comp-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s-3)}
+.scanlist .field .shot{margin-left:auto;width:36px;height:36px}
+.scanlist .field label span{white-space:nowrap}
 .scanlist summary{cursor:pointer;padding:6px 0;list-style-position:inside}
 .linkbtn{background:none;border:0;color:var(--alert);font:inherit;font-size:var(--f-caption);
   cursor:pointer;min-height:44px;padding:0 var(--s-2)}

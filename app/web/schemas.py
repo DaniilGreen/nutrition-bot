@@ -213,11 +213,12 @@ SCAN_FIELDS = (
 )
 
 
-def scan_json(s: BodyScan, tz: str) -> dict[str, Any]:
+def scan_json(s: BodyScan, tz: str, photo: int | None = None) -> dict[str, Any]:
     local = s.measured_at.astimezone(ZoneInfo(tz))
     out: dict[str, Any] = {f: getattr(s, f) for f in SCAN_FIELDS}
     out.update({
         "id": s.id,
+        "photo": photo,   # снимок бланка (D-110)
         "measured_at": s.measured_at.isoformat(),
         "date": local.date().isoformat(),
         "time": local.strftime("%H:%M"),
@@ -263,10 +264,11 @@ def proposal_json(p: GoalProposal | None) -> dict[str, Any] | None:
     }
 
 
-def overview_json(o: Overview, tz: str) -> dict[str, Any]:
+def overview_json(o: Overview, tz: str, photos: dict[int, int] | None = None) -> dict[str, Any]:
     d, sp = o.diary, o.spend
+    shots = photos or {}
     return {
-        "scans": [scan_json(s, tz) for s in o.scans],
+        "scans": [scan_json(s, tz, shots.get(s.id or 0)) for s in o.scans],
         "change": change_json(o.last_change),
         "lean_warning": o.lean_warning,
         "stale_days": o.stale_days,

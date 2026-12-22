@@ -1,4 +1,5 @@
-"""Снимки у приёмов (D-109): сохранить при получении, привязать к записи, отдать владельцу.
+"""Снимки у приёмов (D-109) и бланки InBody у замеров (D-110): сохранить при получении,
+привязать к записи, отдать владельцу.
 
 Принцип — храни сырой вход: запись можно разобрать заново по самому снимку, а не по пересказу
 модели. Хранение не должно ломать запись еды: упал диск — снимка нет, приём пишется как раньше.
@@ -15,8 +16,8 @@ from app.application.ports import MediaStore, PhotoRepo
 
 log = logging.getLogger(__name__)
 
-KINDS = ("plate", "label", "menu")
-ORPHAN_AFTER = timedelta(days=2)   # брошенная карточка или удалённый приём
+KINDS = ("plate", "label", "menu", "scan")
+ORPHAN_AFTER = timedelta(days=2)   # брошенная карточка, удалённый приём или замер
 PRUNE_BATCH = 20
 
 
@@ -65,10 +66,32 @@ class PhotoService:
         if not photo_id or not meal_id:
             return False
         photo = await self._repo.get(photo_id)
-        if photo is None or photo.user_id != user.id or photo.meal_id is not None:
+        if (photo is None or photo.user_id != user.id or photo.kind == "scan"
+                or photo.meal_id is not None):
             return False
         await self._repo.link(photo_id, meal_id)
         return True
+
+    async def link_scan(self, user: User, photo_id: int | None, scan_id: int | None) -> bool:
+        """Бланк — к сохранённому замеру (D-110). Чужой, не бланк или уже привязанный — нет."""
+        if not photo_id or not scan_id:
+            return False
+        photo = await self._repo.get(photo_id)
+        if (photo is None or photo.user_id != user.id or photo.kind != "scan"
+                or photo.scan_id is not None):
+            return False
+        await self._repo.link_scan(photo_id, scan_id)
+        return True
+
+    async def by_scans(self, user: User, scan_ids: Sequence[int]) -> dict[int, int]:
+        """Замер → его последний снимок: тот же бланк ещё раз обновляет замер (MA-INV-51)."""
+        out: dict[int, int] = {}
+        if user.id is None:
+            return out
+        for p in await self._repo.by_scans(user.id, [i for i in scan_ids if i]):
+            if p.scan_id is not None and p.id is not None:
+                out[p.scan_id] = p.id   # по возрастанию id — последний перезапишет
+        return out
 
     async def by_meals(self, user: User, meal_ids: Sequence[int]) -> dict[int, list[int]]:
         out: dict[int, list[int]] = {}

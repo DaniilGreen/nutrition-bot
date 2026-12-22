@@ -118,7 +118,7 @@ class FakeContainer:
         from app.application.photos import PhotoService
 
         if self.photos is None:
-            self.photos = InMemoryPhotoRepo(self.meals)
+            self.photos = InMemoryPhotoRepo(self.meals, self.scans)
         return PhotoService(self.photos, self.media)
 
     def period_for(self, session):

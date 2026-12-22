@@ -1398,15 +1398,19 @@ async def on_photo(
         return
     await session.commit()  # расход vision уже записан своей сессией; тут — пины этикетки
     if isinstance(result, BodyScanRead):
-        if thumb is not None:
-            thumb.cancel()   # бланк не приём: его цифры уже в body_scans, снимок не храним
         scan, date_state, reason = from_reading(result.reading, app_user.timezone)
-        if scan is None:
+        if scan is None:   # бланк без чисел не хранится: ему не к чему привязаться (D-110)
+            if thumb is not None:
+                thumb.cancel()
             await message.answer(SCAN_REFUSAL[reason or "no_numbers"])
             return
         check = await scans.check(app_user, scan, date_state=date_state)
         await state.set_state(MealStates.awaiting_scan)
-        await state.update_data(scan=check.scan, date_state=date_state)
+        await state.update_data(
+            scan=check.scan, date_state=date_state,
+            # D-110: снимок бланка — к замеру на «Сохранить», как блюдо к приёму
+            photo_id=await _keep_photo(photos, app_user, image, "scan", photo, thumb),
+        )
         kb = scan_keyboard(check)
         if widgets_live.enabled(app_user):  # D-88: бланк — карточкой-виджетом, не вышло — текстом
             wdata = scan_card_data(check, app_user.timezone, styled_buttons(kb))
@@ -1533,6 +1537,7 @@ async def on_scan_btn(
     session: AsyncSession,
     state: FSMContext,
     scans: BodyScanService,
+    photos: PhotoService | None = None,
 ) -> None:
     """FR-36: «Сохранить» / «Всё верно» на карточке бланка и «Применить цели»."""
     if not isinstance(callback.message, Message):
@@ -1571,6 +1576,8 @@ async def on_scan_btn(
                 else "Цифры не сходятся — нажми «Всё верно» или поправь их в мини-аппе.")
         await callback.message.answer(text)
         return
+    if photos is not None:
+        await photos.link_scan(app_user, data.get("photo_id"), saved.id)
     await session.commit()
     await state.clear()
     with suppress(TelegramBadRequest):

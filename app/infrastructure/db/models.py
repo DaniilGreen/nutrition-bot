@@ -249,7 +249,8 @@ class ClosedDayORM(Base):
 
 
 class MealPhotoORM(Base):
-    """Снимок у приёма (D-109). Приём удалён — строка осиротела и уйдёт с файлом при чистке."""
+    """Снимок у приёма (D-109) или бланк у замера (D-110). Ни того, ни другого — сирота, уйдёт с
+    файлом при чистке."""
 
     __tablename__ = "meal_photos"
 
@@ -257,6 +258,9 @@ class MealPhotoORM(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     meal_id: Mapped[int | None] = mapped_column(
         ForeignKey("meals.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    scan_id: Mapped[int | None] = mapped_column(  # бланк InBody у замера (D-110)
+        ForeignKey("body_scans.id", ondelete="SET NULL"), index=True, nullable=True
     )
     kind: Mapped[str] = mapped_column(String(8))
     sha256: Mapped[str] = mapped_column(String(64))

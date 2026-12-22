@@ -4116,8 +4116,10 @@
     }
     body += '<details class="scanlist"><summary class="mic">Замеры · ' + n(scans.length) +
       '</summary>' + scans.slice().reverse().map(function (x) {
-        return '<div class="field"><label>' + ddmm(x.date) + ' · ' + n(x.weight_kg, 1) +
-          ' кг · жир ' + n(x.body_fat_pct, 1) + '%</label>' +
+        /* перенос — только между частями, не внутри «86 кг» */
+        return '<div class="field"><label><span>' + ddmm(x.date) + ' ·</span> <span>' +
+          n(x.weight_kg, 1) + ' кг ·</span> <span>жир ' + n(x.body_fat_pct, 1) + '%</span>' +
+          '</label>' + blankShot(x.photo) +
           '<button class="linkbtn" data-scandel="' + x.id + '">Удалить</button></div>';
       }).join('') + '</details>';
     var ago = o.stale_days == null ? ''
@@ -4126,10 +4128,17 @@
       : ' · ' + n(o.stale_days) + ' дн. назад';
     var head = ddmm(last.date) + ago + (last.device ? ' · ' + esc(last.device) : '');
     return '<section class="card comp" style="margin-top:var(--s-3)">' +
-      '<div class="cap">Состав тела</div><div class="mic">' + head + '</div>' +
+      '<div class="comp-head"><div><div class="cap">Состав тела</div><div class="mic">' + head +
+      '</div></div>' + blankShot(last.photo) + '</div>' +
       '<div class="chart">' + body + '</div>' +
       '<div class="mic note">Сравнивай замеры, сделанные в одинаковых условиях: утром, ' +
       'натощак, без тренировки накануне.</div></section>';
+  }
+
+  /* D-110: бланк InBody у замера — сверить цифры с самим бланком (MA-INV-92). */
+  function blankShot(id) {
+    return id ? '<button class="shot sm" data-shot-open="' + id + '" aria-label="Бланк InBody">' +
+      '<img data-shot="' + id + '" alt=""></button>' : '';
   }
 
   /* «Было → станет» (MA-INV-52): цели меняются только этой кнопкой. */

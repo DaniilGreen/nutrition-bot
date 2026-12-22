@@ -372,7 +372,7 @@ class BodyScanRepo(Protocol):
 
 
 class PhotoRepo(Protocol):
-    """Снимки у приёмов (D-109)."""
+    """Снимки у приёмов (D-109) и бланки у замеров (D-110)."""
 
     async def add(self, photo: MealPhoto) -> MealPhoto: ...
 
@@ -382,8 +382,13 @@ class PhotoRepo(Protocol):
 
     async def by_meals(self, user_id: int, meal_ids: Sequence[int]) -> list[MealPhoto]: ...
 
+    async def link_scan(self, photo_id: int, scan_id: int) -> None: ...
+
+    async def by_scans(self, user_id: int, scan_ids: Sequence[int]) -> list[MealPhoto]: ...
+
     async def orphans(self, before: datetime, limit: int) -> list[MealPhoto]:
-        """Без приёма и старше `before`: брошенная карточка или удалённый приём."""
+        """Без приёма, без замера и старше `before`: брошенная карточка, удалённый приём или
+        удалённый замер."""
         ...
 
     async def path_used(self, path: str, but: int) -> bool:

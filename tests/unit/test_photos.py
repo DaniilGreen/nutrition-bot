@@ -1,4 +1,5 @@
-"""Снимки у приёмов (D-109, AC-332): сохранить, привязать, отдать владельцу, вычистить сирот."""
+"""Снимки у приёмов (D-109, AC-332) и бланки у замеров (D-110, AC-334, AC-335): сохранить,
+привязать, отдать владельцу, вычистить сирот."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -8,9 +9,10 @@ import pytest
 
 from app.application.entities import Meal, User
 from app.application.photos import PhotoService
+from app.domain.body_scan import BodyScan
 from app.domain.value_objects import Macros
 from app.infrastructure.media import DiskMedia
-from tests.fakes import InMemoryMealRepo, InMemoryPhotoRepo, MemoryMedia
+from tests.fakes import InMemoryBodyScanRepo, InMemoryMealRepo, InMemoryPhotoRepo, MemoryMedia
 
 NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
 ME = User(telegram_id=1, name="я", locale="ru", timezone="UTC", id=1)
@@ -50,7 +52,7 @@ async def test_сохранить_привязать_отдать():
 async def test_ненужный_вид_и_пустой_снимок_не_хранятся():
     svc, repo, media, _ = _svc()
     assert await svc.keep(ME, b"", "plate") is None
-    assert await svc.keep(ME, b"x", "scan") is None
+    assert await svc.keep(ME, b"x", "receipt") is None
     assert repo.rows == {} and media.files == {}
 
 
@@ -82,6 +84,35 @@ async def test_сироты_старше_двух_суток_уходят_с_ф�
     assert set(repo.rows) == {twin_new, fresh}
     paths = {repo.rows[twin_new].path, repo.rows[fresh].path}
     assert set(media.files) == paths                           # файл «C» нужен twin_new
+
+
+async def test_бланк_к_замеру_последний_снимок_и_сирота_после_удаления():
+    """AC-334, AC-335: бланк привязан к замеру, а не к приёму; повтор того же бланка — последний
+    снимок у замера; удалённый замер и брошенная карточка бланка — сироты."""
+    meals, scans = InMemoryMealRepo(), InMemoryBodyScanRepo()
+    repo, media = InMemoryPhotoRepo(meals, scans), MemoryMedia()
+    clock = [NOW]
+    svc = PhotoService(repo, media, lambda: clock[0])
+    scan, _ = await scans.upsert(BodyScan(measured_at=NOW, weight_kg=91.8, body_fat_kg=19.8,
+                                          fat_free_kg=72.0, user_id=ME.id), None)
+    first = await svc.keep(ME, b"blank-1", "scan")
+    meal = await _meal(meals)
+    assert await svc.link(ME, first, meal.id) is False         # бланк — не к приёму
+    assert await svc.link_scan(YOU, first, scan.id) is False   # чужой — нет
+    assert await svc.link_scan(ME, first, scan.id) is True
+    assert await svc.link_scan(ME, first, scan.id + 1) is False   # уже привязан
+    plate = await svc.keep(ME, b"plate", "plate")
+    assert await svc.link_scan(ME, plate, scan.id) is False    # блюдо — не к замеру
+    second = await svc.keep(ME, b"blank-2", "scan")
+    await svc.link_scan(ME, second, scan.id)
+    assert await svc.by_scans(ME, [scan.id]) == {scan.id: second}
+    assert await svc.by_scans(YOU, [scan.id]) == {}
+    dropped = await svc.keep(ME, b"blank-3", "scan")           # карточка брошена
+    await scans.delete(ME.id, scan.id)                         # замер удалён → SET NULL
+    clock[0] = NOW + timedelta(days=3)
+    await svc.keep(ME, b"fresh", "plate")
+    assert first not in repo.rows and second not in repo.rows and dropped not in repo.rows
+    assert b"blank-1" not in media.files.values() and b"blank-2" not in media.files.values()
 
 
 def test_диск_не_выпускает_за_корень(tmp_path):

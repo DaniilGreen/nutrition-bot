@@ -1,4 +1,4 @@
-"""Снимки у приёмов через API (D-109, AC-330, AC-331)."""
+"""Снимки у приёмов и бланки у замеров через API (D-109, D-110, AC-330, AC-331, AC-334)."""
 from __future__ import annotations
 
 import json
@@ -60,9 +60,32 @@ async def test_чужой_и_несуществующий_снимок_одно_
     assert anon.status_code == 401
 
 
-async def test_бланк_не_хранится(client, fake_container):  # noqa: F811
-    """AC-330: бланк InBody — не приём, его цифры уже в body_scans."""
+async def test_бланк_хранится_у_замера(client, fake_container):  # noqa: F811
+    """AC-334: бланк → «Сохранить» → у замера `photo`; тот же бланк ещё раз — последний снимок."""
     fake_container.vision = StubVision(None, scan=BLANK)
     async with client as c:
-        r = await c.post("/api/meals/photo", content=JPEG, headers=_hdr())
-    assert r.status_code == 200 and fake_container.media.files == {}
+        await c.get("/api/me", headers=_hdr())
+        shots = []
+        for _ in range(2):
+            d = (await c.post("/api/meals/photo", content=JPEG, headers=_hdr())).json()
+            assert d["kind"] == "body_scan" and d["scan"]["photo"] is None   # ещё не замер
+            r = await c.post("/api/body-scans", headers=_hdr(),
+                             json={"draft_id": d["draft_id"], "fields": {}, "confirmed": True})
+            assert r.status_code == 200, r.text
+            shots.append(r.json()["scan"]["photo"])
+        ov = (await c.get("/api/body-scans", headers=_hdr())).json()
+        blank = await c.get(f"/api/photos/{shots[1]}", headers=_hdr())
+    assert shots[0] and shots[1] and shots[0] != shots[1]
+    assert [s["photo"] for s in ov["scans"]] == [shots[1]]     # один замер, последний снимок
+    assert blank.status_code == 200 and blank.content == JPEG
+
+
+async def test_бланк_без_чисел_не_хранится(client, fake_container):  # noqa: F811
+    """D-110: отказ чтения — снимку не к чему привязаться."""
+    from dataclasses import replace
+
+    fake_container.vision = StubVision(None, scan=replace(BLANK, weight_kg=None,
+                                                          body_fat_kg=None))
+    async with client as c:
+        d = (await c.post("/api/meals/photo", content=JPEG, headers=_hdr())).json()
+    assert d["kind"] == "unknown" and fake_container.media.files == {}

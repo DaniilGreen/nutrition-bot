@@ -255,7 +255,8 @@ class InMemoryMealRepo:
             if m.user_id != user_id or m.eaten_at < since:
                 continue
             for it in m.items:
-                key = it.product_id if it.product_id is not None else it.name_snapshot
+                key = (it.product_id if it.product_id is not None
+                       else it.name_snapshot.strip().lower())
                 kcal[key] += it.macros.protein if by == "protein" else it.macros.kcal
                 times[key] += 1
                 names[key] = it.name_snapshot
@@ -542,18 +543,26 @@ class InMemoryMealRepo:
 
 
 class InMemoryPhotoRepo:
-    """Снимки (D-109). `meals` — чтобы удаление приёма осиротило снимок, как `SET NULL`."""
+    """Снимки (D-109, D-110). `meals` и `scans` — чтобы удаление приёма или замера осиротило
+    снимок, как `SET NULL`."""
 
-    def __init__(self, meals: InMemoryMealRepo | None = None) -> None:
+    def __init__(
+        self, meals: InMemoryMealRepo | None = None, scans: InMemoryBodyScanRepo | None = None
+    ) -> None:
         self.rows: dict[int, MealPhoto] = {}
         self._seq = 0
         self._meals = meals
+        self._scans = scans
 
     def _live(self, p: MealPhoto) -> MealPhoto:
         if p.meal_id is not None and self._meals is not None and not any(
             m.id == p.meal_id for m in self._meals._meals
         ):
             p.meal_id = None
+        if p.scan_id is not None and self._scans is not None and not any(
+            s.id == p.scan_id for s in self._scans.scans
+        ):
+            p.scan_id = None
         return p
 
     async def add(self, photo: MealPhoto) -> MealPhoto:
@@ -573,9 +582,17 @@ class InMemoryPhotoRepo:
         return [p for p in map(self._live, self.rows.values())
                 if p.user_id == user_id and p.meal_id in set(meal_ids)]
 
+    async def link_scan(self, photo_id, scan_id):
+        self.rows[photo_id].scan_id = scan_id
+
+    async def by_scans(self, user_id, scan_ids):
+        return sorted((p for p in map(self._live, self.rows.values())
+                       if p.user_id == user_id and p.scan_id in set(scan_ids)),
+                      key=lambda p: p.id)
+
     async def orphans(self, before, limit):
         return [p for p in map(self._live, self.rows.values())
-                if p.meal_id is None and p.created_at < before][:limit]
+                if p.meal_id is None and p.scan_id is None and p.created_at < before][:limit]
 
     async def path_used(self, path, but):
         return any(i != but and path in (p.path, p.thumb_path) for i, p in self.rows.items())
