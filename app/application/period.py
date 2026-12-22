@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from app.application.assistant import Assistant
@@ -51,6 +51,8 @@ class PeriodReport:
     sober_days: int
     checks: list[chk.Check]
     daily: list[per.Day]
+    # Находки тех же суток, что и период: «Точность» делит их на ккал периода (AC-345).
+    period_checks: list[chk.Check] = field(default_factory=list)
 
 
 def _views(meals: list[Meal], names: dict[int, str]) -> list[chk.MealView]:
@@ -145,7 +147,7 @@ class PeriodService:
             total_kcal=round(sum(x.totals.kcal for x in cur)), categories=cats,
             # Тот же список, что у экрана «Проверь записи»: 30 дней по сегодня при любом периоде.
             sober_days=days - alcohol_days, checks=await self.checks(user),
-            daily=daily[days:],
+            daily=daily[days:], period_checks=await self._checks(user, cur),
         )
 
     async def checks(self, user: User, days: int = CHECK_DAYS) -> list[chk.Check]:

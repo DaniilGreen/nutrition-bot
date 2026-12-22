@@ -166,3 +166,40 @@ async def test_поддержание_в_ответе(client, fake_container):
     # D-112: взвешиваний меньше 12 — окно растёт до 84 дней.
     assert m["trend"]["weighins"] == 7 and m["trend"]["window_days"] == 84
     assert 2080 <= m["kcal"] <= 2120 and r["zones"]["source"] == "trend"
+
+
+async def test_точность_по_находкам_периода(client, fake_container):
+    """AC-345: «Точность» делит находки тех же суток на ккал периода; карточка «Проверь
+    записи» — по-прежнему 30 дней."""
+    async with client as c:
+        uid = await _setup(c, fake_container)
+        for d in range(1, 8):
+            await fake_container.meals.add(_meal(uid, d, [("Гречка", 200, 1500)]))
+        await fake_container.meals.add(
+            _meal(uid, 20, [("Печенье овсяное", 40, 180)], text="печенье 120 гр"))
+        r = (await c.get("/api/stats/period?days=7", headers=_hdr())).json()
+        acc = next(x for x in r["contributors"] if x["key"] == "accuracy")
+        assert r["checks"]["count"] == 1
+        assert (acc["share"], acc["checks"], acc["kcal"]) == (1.0, 0, 0), acc
+
+        await fake_container.meals.add(
+            _meal(uid, 1, [("Печенье овсяное", 40, 180)], text="печенье 120 гр", minute=30))
+        r = (await c.get("/api/stats/period?days=7", headers=_hdr())).json()
+    acc = next(x for x in r["contributors"] if x["key"] == "accuracy")
+    assert r["checks"]["count"] == 2
+    assert (acc["checks"], acc["kcal"]) == (1, 360)
+    assert acc["share"] == round(1 - 360 / r["total_kcal"], 3), (acc, r["total_kcal"])
+
+
+async def test_вид_дня_для_полноты(client, fake_container):
+    """AC-346: полный день — от ½ цели дня; экран «Полнота» красит по `daily[].kind`."""
+    async with client as c:
+        uid = await _setup(c, fake_container)
+        await fake_container.meals.add(_meal(uid, 1, [("курица", 300, 1100)]))
+        await fake_container.meals.add(_meal(uid, 2, [("курица", 300, 950)]))
+        r = (await c.get("/api/stats/period?days=7", headers=_hdr())).json()
+    kinds = [x["kind"] for x in r["daily"]]
+    assert kinds[-1] not in ("partial", "empty") and kinds[-2] == "partial", kinds
+    assert kinds[:-2] == ["empty"] * 5
+    complete = next(x for x in r["contributors"] if x["key"] == "complete")
+    assert (complete["full_days"], complete["partial"], complete["empty"]) == (1, 1, 5)

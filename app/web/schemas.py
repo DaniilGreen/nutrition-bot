@@ -373,7 +373,9 @@ def contributors(r: PeriodReport) -> list[dict[str, Any]]:
     full = max(s.full_days, 1)
     own = {"cut": "cut", "maintain": "maintain", "bulk": "bulk"}.get(r.target, "maintain")
     in_zone = s.counts.get(own, 0)
-    checked = sum(abs(c.delta_kcal or 0) for c in r.checks)
+    # Находки этих же суток против их калорий: 30 дней «Проверь записи» на ккал недели
+    # роняли «Точность» от старых записей (AC-345).
+    checked = sum(abs(c.delta_kcal or 0) for c in r.period_checks)
     acc = 1 - checked / r.total_kcal if r.total_kcal else 1.0
     prot = (s.protein_per_day or 0) / r.goal_protein if r.goal_protein else 1.0
     rows = [
@@ -383,7 +385,7 @@ def contributors(r: PeriodReport) -> list[dict[str, Any]]:
         ("complete", s.full_days / s.days,
          {"full_days": s.full_days, "days": s.days, "partial": s.counts["partial"],
           "empty": s.counts["empty"]}),
-        ("accuracy", max(acc, 0.0), {"checks": len(r.checks), "kcal": round(checked)}),
+        ("accuracy", max(acc, 0.0), {"checks": len(r.period_checks), "kcal": round(checked)}),
         ("sober", r.sober_days / s.days, {"days": r.sober_days, "of": s.days}),
     ]
     return [{"key": k, "share": round(v, 3), "word": word(k, v), **extra} for k, v, extra in rows]

@@ -1883,7 +1883,8 @@
             '<span class="dot"></span>' +
             '<span style="flex-grow:1;min-width:0"><span style="font-size:var(--f-body-s)">' +
               esc(p.name) + '</span>' +
-              '<div class="mic">' + n(p.kcal_per_100g) + ' ккал · ' + esc(p.source) + '</div></span>' +
+              '<div class="mic">' + n(p.kcal_per_100g) + ' ккал' +
+                (WHY[p.source] ? ' · ' + WHY[p.source] : '') + '</div></span>' +
             '</div>';
         }).join('');
         var warn = g.safe ? '' :
@@ -2189,6 +2190,7 @@
     document.getElementById('title').textContent = 'Итоги';
     if (state.land === 'comp') state.totView = 'scan';   /* MA-INV-78: из бота — к составу тела */
     state.land = null;
+    syncBack();
     var view = state.totView || '';
     loadingFor('tot:' + view);
     var days = activePeriod();
@@ -2204,8 +2206,6 @@
     } else if (view === 'protein') {
       reqs.push(api('/api/stats/series?days=' + days),
                 api('/api/stats/contributions?by=protein&days=' + days).catch(nothing));
-    } else if (view === 'complete') {
-      reqs.push(api('/api/stats/series?days=' + days));
     } else if (view === 'scan') {
       reqs.push(api('/api/body-scans').catch(nothing));
     }
@@ -2214,6 +2214,8 @@
       if (state.tab !== 'tot' || activePeriod() !== days || (state.totView || '') !== view) return;
       state.tot = res[0];
       show(view ? totDetail(view, res[0], res) : totOverview(res[0], res[1], res[2]));
+      if (!view && state.totRestore) window.scrollTo(0, state.totRestore);
+      state.totRestore = null;
     }).catch(function (e) {
       if (state.tab === 'tot' && activePeriod() === days) failure(e);
     });
@@ -2438,7 +2440,7 @@
               n(cm.days) + ' · ' + n(cm.partial) + ' неполных · ' + n(cm.empty) + ' пустых',
               'complete') +
       partRow('Точность', ac.word, ac.share, n(ac.share * 100) + ' % калорий без вопросов' +
-              (ac.checks ? ' · ' + n(ac.checks) + ' записей проверить' : ''), 'check') +
+              (ac.checks ? ' · за период проверить: ' + n(ac.checks) : ''), 'check') +
       partRow('Без алкоголя', so.word, so.share, n(so.days) + ' дней из ' + n(so.of) +
               (alc && alc.kcal ? ' · алкоголь ' + n(alc.share * 100, 1) + ' % калорий' : ''),
               'cal') +
@@ -2629,6 +2631,32 @@
     return '<button class="tot-back" data-tv="">‹ Итоги</button>';
   }
 
+  /* AC-348: шаг в подробности запоминает место обзора, шаг назад — возвращает на него, а не
+     наверх: иначе после «Полнота записей ›» обзор снова листается от чипов периода. */
+  function totGo(view) {
+    var from = state.totView || '';
+    if (!from && view) state.totScroll = window.scrollY || 0;
+    state.totView = view;
+    state.totRestore = !view && from ? (state.totScroll || 0) : null;
+    if (window.scrollTo) window.scrollTo(0, 0);
+    renderTotals();
+  }
+
+  /* Системная «Назад» Telegram — только в подробностях «Итогов» (AC-348). */
+  function syncBack() {
+    if (!tg || !tg.BackButton) return;
+    if (state.tab === 'tot' && state.totView) tg.BackButton.show();
+    else tg.BackButton.hide();
+  }
+  if (tg && tg.BackButton) {
+    tg.BackButton.onClick(function () {
+      var shot = document.getElementById('shotview');
+      if (shot && !shot.hidden) { shot.hidden = true; shot.innerHTML = ''; return; }
+      if (state.sheet) return closeSheet();
+      if (state.tab === 'tot' && state.totView) totGo('');
+    });
+  }
+
   function totDetail(view, p, res) {
     if (view === 'cal') return back() + calDetail(p, res[1]);
     if (view === 'check') return back() + checkDetail(res[1]);
@@ -2643,9 +2671,9 @@
         });
     }
     if (view === 'complete') {
-      return back() + card('Полнота записей', heat(res[1]),
-        'Светлое — записано много, тёмное — почти пусто. Полный день в итогах — записано ' +
-        'хотя бы полцели; неполные дни не судим: они почти наверняка недописаны.');
+      return back() + card('Полнота записей', heat(p),
+        'Полный день — записано хотя бы полцели этого дня. Дни, где записано мало, в итоги ' +
+        'не входят: скорее всего, там записано не всё.');
     }
     if (view === 'scan') {
       return back() + (compCard(res[1]) ||
@@ -3036,26 +3064,25 @@
     return parts.join(' ');
   }
 
-  function heat(d) {
-    var goal = d.goal.kcal;
-    var full = 0, part = 0;
-    var cells = d.days.map(function (x) {
-      if (x.kcal >= goal * 0.9) full++; else if (x.kcal >= goal * 0.6) part++;
-      var c = x.kcal >= goal * 0.9 ? '#EDF1F5'
-            : x.kcal >= goal * 0.6 ? '#7C8899'
-            : 'var(--surface-3)';
-      return '<div style="background:' + c + '" title="' + esc(x.date) + '"></div>';
+  /* Вид дня — с сервера (`daily[].kind`, AC-346): полный — от ½ цели того дня, как в кольце и
+     `full_days`. Раньше клиент красил от 90 % и 60 % текущей цели — легенда спорила с итогом. */
+  function heat(p) {
+    var full = 0, part = 0, none = 0;
+    var cells = p.daily.map(function (x) {
+      var c = x.kind === 'empty' ? 'var(--surface-3)'
+            : x.kind === 'partial' ? '#7C8899' : '#EDF1F5';
+      if (x.kind === 'empty') none++; else if (x.kind === 'partial') part++; else full++;
+      return '<div style="background:' + c + '" title="' + esc(dayLabel(x.date)) + '"></div>';
     }).join('');
     /* Сетка из цветных квадратов невизуально не читается вовсе, а это
        флагманская метрика проекта. Одна подпись даёт её содержание. */
-    var said = 'Полнота записей за ' + n(d.days.length) + ' дней: ' + n(full) +
-      ' записано полно, ' + n(part) + ' частично, ' +
-      n(d.days.length - full - part) + ' почти пусто.';
+    var said = 'Полнота записей за ' + n(p.daily.length) + ' дней: полных ' + n(full) +
+      ', записано мало ' + n(part) + ', пустых ' + n(none) + '.';
     return '<div class="heat" role="img" aria-label="' + esc(said) + '">' +
       cells + '</div>' +
-      '<div class="legend"><span><i style="background:#EDF1F5"></i>записано много</span>' +
-      '<span><i style="background:#7C8899"></i>частично</span>' +
-      '<span><i style="background:var(--surface-3)"></i>мало</span></div>';
+      '<div class="legend"><span><i style="background:#EDF1F5"></i>полный день</span>' +
+      '<span><i style="background:#7C8899"></i>записано мало</span>' +
+      '<span><i style="background:var(--surface-3)"></i>пусто</span></div>';
   }
 
   /* Виды верхней панели. Значения совпадают с ветками в hero() — разъедутся,
@@ -3647,6 +3674,7 @@
 
   function render() {
     state.screenKey = null;
+    syncBack();
     /* Класс на body: только на вкладке AI ввод закреплён снизу, и только там
        нужен запас места под ним. */
     document.body.classList.toggle('ai', state.tab === 'ai');
@@ -4934,11 +4962,7 @@
     if (b.dataset.shotOpen) return openShot(b.dataset.shotOpen);   /* D-109: снимок целиком */
 
     /* D-108: «Итоги» — переход на шаг глубже и назад, выбор дня, «Проверь записи». */
-    if ('tv' in b.dataset) {
-      state.totView = b.dataset.tv || '';
-      if (window.scrollTo) window.scrollTo(0, 0);
-      return renderTotals();
-    }
+    if ('tv' in b.dataset) return totGo(b.dataset.tv || '');
     if (b.dataset.tsel != null) {
       /* На месте: перерисовка всего экрана прыгнула бы наверх (MA-INV-32). */
       state.totSel = Number(b.dataset.tsel);
