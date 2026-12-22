@@ -185,6 +185,27 @@ def plural(k: int, one: str, few: str, many: str) -> str:
     return many
 
 
+_DAY_WORD = {-2: "на позавчера", -1: "на вчера", 0: "на сегодня", 1: "на завтра"}
+
+
+def also_line(also: list) -> str:
+    """D-111: одно сообщение про разные дни — остальные приёмы одной строкой. Без неё человек
+    видел карточку одного дня и думал, что второй потерялся (как и было до D-111).
+    `also` — пары (сдвиг дня от сегодня, приём)."""
+    parts = []
+    for offset, meal in also:
+        if offset in _DAY_WORD:
+            day = _DAY_WORD[offset]
+        else:
+            ago = abs(offset)
+            where = "назад" if offset < 0 else "вперёд"
+            day = f"{ago} {plural(ago, 'день', 'дня', 'дней')} {where}"
+        names = [it.name_snapshot.split(" · ")[0] for it in meal.items]
+        shown = ", ".join(names[:4]) + ("…" if len(names) > 4 else "")
+        parts.append(f"{day}: {e(shown)} — {n(meal.totals.kcal)} ккал")
+    return "📅 Ещё записал " + "; ".join(parts) if parts else ""
+
+
 def macros_rows(cons: Macros, goal: Goal) -> list[tuple[str, float, float]]:
     """(подпись, съедено, цель). Порядок Ккал → Б → Ж → У — как просил владелец."""
     return [

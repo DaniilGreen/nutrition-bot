@@ -101,7 +101,7 @@ async def test_каждый_сэмпл_считается_отдельно():
         portion_large_g=None, unit_weight_g=None, kcal_per_100g=45.0,
         zero_calorie=False, protein_per_100g=2.0, fat_per_100g=2.0, carb_per_100g=4.0,
         total_kcal=None, total_protein=None, total_fat=None, total_carb=None,
-        clarify_options=None, clarify_kcal_per_100g=None, confidence=0.9,
+        clarify_options=None, clarify_kcal_per_100g=None, confidence=0.9, day_offset=None,
     )
     resp = _ok()
     resp.choices[0].message.parsed.items = [item]
@@ -132,7 +132,7 @@ def _meal(key: str, *, options=None):
         portion_large_g=None, unit_weight_g=None, kcal_per_100g=45.0,
         zero_calorie=False, protein_per_100g=2.0, fat_per_100g=2.0, carb_per_100g=4.0,
         total_kcal=None, total_protein=None, total_fat=None, total_carb=None,
-        clarify_options=options, clarify_kcal_per_100g=None, confidence=0.9,
+        clarify_options=options, clarify_kcal_per_100g=None, confidence=0.9, day_offset=None,
     )
     resp = _ok()
     resp.choices[0].message.parsed.items = [item]

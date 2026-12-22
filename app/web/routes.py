@@ -1564,7 +1564,9 @@ def _recipe_json(r: Recipe | None) -> dict[str, Any] | None:
                 "carb_per_100g": round(g.carb_per_100g, 2),
             }
             for i in r.items
-            for g in [gate_density(i.density, alcohol=i.alcohol or is_alcoholic(i.name))]
+            for g in [gate_density(
+                i.density, alcohol=i.alcohol or is_alcoholic(i.name), name=i.name
+            )]
         ],
     }
 

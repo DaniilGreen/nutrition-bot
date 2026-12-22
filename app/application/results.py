@@ -15,6 +15,9 @@ from app.domain.value_objects import Macros, sum_macros
 class MealLogged:
     meal: Meal
     remaining: Remaining
+    # D-111: одно сообщение про разные дни — остальные приёмы, каждый со своим днём
+    # (сдвиг от сегодня). `meal` — последний; ответ называет и эти.
+    also: list[tuple[int, Meal]] = field(default_factory=list)
 
 
 @dataclass

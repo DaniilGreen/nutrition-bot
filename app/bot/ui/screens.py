@@ -128,6 +128,7 @@ def meal_card(
         + total
         + (session_line(session, tz) if session is not None and len(session.meals) > 1 else "")
         + hint
+        + (f"<p>{kit.also_line(r.also)}</p>" if r.also else "")  # D-111: другие дни сообщения
         + _notes(r)
         + "<hr/>"
         + _bars(r.remaining.consumed, r.remaining.goal)  # прогресс ДНЯ ПРИЁМА (бэкдейт → тот день)

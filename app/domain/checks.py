@@ -21,6 +21,7 @@ from datetime import datetime
 
 from app.domain.categories import classify
 from app.domain.inedible import edible_ratio, explain
+from app.domain.plausibility import alco_kind
 
 KINDS = ("two_days", "repeat", "grams", "cooking", "alcohol")
 # Сказал сам человек: текст и голос. У фото, этикетки и меню raw_input — описание модели, вес из
@@ -50,17 +51,7 @@ _TODAY = re.compile(r"\bсегодня", re.IGNORECASE)
 _BOILED = ("отварн", "варен", "варён", "boiled")
 _FRIED = ("жарен", "жарён", "fried", "фритюр")
 
-# Нижняя граница ккал на 100 г и чем её заменить: калории одного спирта (7 ккал/г этанола).
-# Пиво 4,5 % — 32 ккал от спирта, вино 12 % — 67, крепкое 40 % — 224, соджу 17 % — 95.
-_ALCO_FLOOR = (
-    (("пив", "beer", "лагер", "lager", "стаут", "эль", "ipa", "сидр", "cider"), 28.0, 43.0),
-    (("вин", "wine", "шампанск", "просекко", "prosecco"), 60.0, 80.0),
-    (("соджу", "soju", "саке", "сакэ"), 80.0, 120.0),
-    (("водк", "ром", "виски", "коньяк", "джин", "текил", "бренди", "rum", "vodka", "whisk", "gin",
-      "tequila", "cognac", "brandy", "абсент"), 180.0, 230.0),
-    (("мохито", "mojito", "коктейл", "cocktail", "апероль", "aperol", "спритц", "spritz",
-      "дайкири", "пинаколад", "негрони", "мартини", "вермут", "ликер", "ликёр"), 60.0, 85.0),
-)
+# Пол ккал алкоголя — одна таблица с записью (D-111): `plausibility.ALCO_FLOOR` / `alco_kind`.
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,16 +210,12 @@ def _alcohol(m: MealView) -> list[Check]:
     for i in m.items:
         if i.grams <= 0 or classify(i.name) != "alcohol":
             continue
-        words = [w.lower() for w in _WORD.findall(i.name)]
+        kind = alco_kind(i.name)
         per100 = i.kcal / i.grams * 100
-        for stems, floor, want in _ALCO_FLOOR:
-            if any(w.startswith(s) or w == s for w in words for s in stems):
-                if per100 < floor:
-                    delta = round((want - per100) * i.grams / 100)
-                    out.append(Check("alcohol", m.id, i.id,
-                                     f"{_short(i.name)} · {round(i.kcal)} ккал",
-                                     "меньше, чем даёт один спирт", delta))
-                break
+        if kind is not None and per100 < kind[0]:
+            delta = round((kind[1] - per100) * i.grams / 100)
+            out.append(Check("alcohol", m.id, i.id, f"{_short(i.name)} · {round(i.kcal)} ккал",
+                             "меньше, чем даёт один спирт", delta))
     return out
 
 

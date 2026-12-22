@@ -10,6 +10,7 @@ import copy
 import hashlib
 import re
 import weakref
+from dataclasses import replace
 from datetime import date, datetime
 from statistics import median
 from zoneinfo import ZoneInfo
@@ -92,7 +93,7 @@ from app.domain.menu import misread as menu_misread
 from app.domain.menu import picked as menu_picked
 from app.domain.menu import title as menu_title
 from app.domain.menu import totals as menu_totals
-from app.domain.naming import _coverage, looks_like_key, phrase_names
+from app.domain.naming import _coverage, looks_like_key, phrase_names, phrase_parts
 from app.domain.nutrition import atwater_suspect
 from app.domain.plate import MAX_PLATE_G, Component, caption_numbers, clean_name, snap
 from app.domain.plate import compose as plate_compose
@@ -202,6 +203,7 @@ class Assistant:
         parsed.weight_guessed = weight_guessed
         if photo:
             _names_from_phrase(parsed, text)
+            _grams_from_phrase(parsed, text)
             _photo_guessed(parsed, text, photo_guessed)
             # Карточка фото уже была подтверждением: второй круг «с кожей?», «с маслом?»
             # переспрашивал то, что человек только что отметил, а ответ «с маслом» при
@@ -1214,14 +1216,21 @@ class Assistant:
                 draft=parsed, item_index=idx, item_name=parsed.items[idx].name
             )
 
-        meal = await self._meals.log(
-            user, parsed, raw_input=raw_input, input_type=input_type, day_offset=day_offset
-        )
-        # Остаток ТОГО дня, куда записали (при «вчера/завтра» — не сегодняшнего). offset −1 (вчера)
-        # → days_ago +1; +1 (завтра) → days_ago −1. Правило приоритета то же, что в MealService:
+        # D-111 (AC-336): «на вчера ром, пицца… на сегодня бургер» — приём на каждый день. Раньше
+        # день был один на сообщение, и половина молча пропадала. Обычный случай — одна группа.
+        logged: list[tuple[int, Meal]] = []
+        for offset, items in _by_day(parsed, day_offset):
+            part = replace(parsed, items=items, day_offset=offset)
+            meal = await self._meals.log(
+                user, part, raw_input=raw_input, input_type=input_type, day_offset=offset
+            )
+            logged.append((offset, meal))
+        offset, meal = logged[-1]
+        # Остаток ТОГО дня, куда записали (при «вчера/завтра» — не сегодняшнего). offset −1
+        # (вчера) → days_ago +1; +1 (завтра) → days_ago −1. День — тот же, что выбрал `_by_day`:
         # слово в тексте старше открытого экрана — иначе остаток показали бы от чужого дня.
-        stats = await self._stats.daily(user, days_ago=-(parsed.day_offset or day_offset))
-        return MealLogged(meal=meal, remaining=stats.remaining)
+        stats = await self._stats.daily(user, days_ago=-offset)
+        return MealLogged(meal=meal, remaining=stats.remaining, also=logged[:-1])
 
     async def _handle_correction(self, user: User, parsed: ParsedMessage) -> Result:
         """FR-14: «удали X» (delete) и «поправь граммы у X» (adjust). Замена (replace) — отказ."""
@@ -1265,6 +1274,17 @@ _ADDS = re.compile(r"\s*(?:\+|(?:ещё|еще|добавь\w*|плюс)\b)", re
 BODY_WEIGHT_RE = re.compile(r"кг|kg|\bвес", re.IGNORECASE)
 
 
+def _by_day(parsed: ParsedMessage, day_offset: int) -> list[tuple[int, list[ParsedItem]]]:
+    """Позиции по дням, в порядке появления (D-111). День позиции — её собственный, если модель
+    его назвала, иначе — сообщения (а не названо и там — день открытого экрана, как раньше)."""
+    default = parsed.day_offset or day_offset
+    groups: dict[int, list[ParsedItem]] = {}
+    for item in parsed.items:
+        own = item.day_offset
+        groups.setdefault(default if own is None else max(-30, min(7, own)), []).append(item)
+    return list(groups.items()) or [(default, [])]
+
+
 def _names_from_phrase(parsed: ParsedMessage, text: str) -> None:
     """Фраза фото собрана нами, и имя каждой позиции в ней известно. Ключ вместо
     имени («grapes_red_fresh», замер 16.09.2026: 7 позиций из ~300) возвращаем к
@@ -1290,19 +1310,46 @@ def _names_from_phrase(parsed: ParsedMessage, text: str) -> None:
         item.name = free.pop(0) if len(free) == 1 else free.pop(min(idx, len(free) - 1))
 
 
+def _phrase_hit(name: str, names: list[str], at_least: float = 0.0) -> int | None:
+    """Кусок фразы фото, который однозначно и есть эта позиция, — по ИМЕНИ: разбор вправе
+    переставить позиции. Ничья или ничего общего — None."""
+    scores = [max(_coverage(name, n), _coverage(n, name)) for n in names]
+    best = max(scores, default=0.0)
+    hits = [k for k, sc in enumerate(scores) if sc == best]
+    return hits[0] if best > 0 and best >= at_least and len(hits) == 1 else None
+
+
+def _grams_from_phrase(parsed: ParsedMessage, text: str) -> None:
+    """D-111 (AC-338): вес с карточки фото старше оценки модели. Фразу собрали мы, вес каждой
+    части известен, а модель всё равно ставила свой («пиво 355 г» → 250). Только когда разбор
+    сошёлся с фразой по числу частей: разделил «курицу с овощами» надвое или склеил две — вес не
+    раздаём, делить его значило бы снова угадывать, а угадывает модель. Пара — по имени, хотя бы
+    половина слов, и одна позиция на часть."""
+    parts = phrase_parts(text)
+    if len(parts) != len(parsed.items):
+        return
+    names = [n for n, _ in parts]
+    owners: dict[int, list[ParsedItem]] = {}
+    for item in parsed.items:
+        k = None if item.total_kcal else _phrase_hit(item.name, names, at_least=0.5)
+        if k is not None:
+            owners.setdefault(k, []).append(item)
+    for k, items in owners.items():
+        grams = parts[k][1]
+        if grams and len(items) == 1:
+            items[0].unit, items[0].grams, items[0].quantity = Unit.GRAM, grams, None
+
+
 def _photo_guessed(parsed: ParsedMessage, text: str, guessed: list[bool] | None) -> None:
-    """FR-34.3: «вес на глаз» — по позиции. Позиция разбора находит свой кусок фразы по ИМЕНИ
-    (разбор вправе переставить позиции); не нашла однозначно — «на глаз», если хоть что-то на
-    глаз. Граммы здесь не трогаем: съедобное уже во фразе (FR-34.2)."""
+    """FR-34.3: «вес на глаз» — по позиции. Позиция разбора находит свой кусок фразы по ИМЕНИ;
+    не нашла однозначно — «на глаз», если хоть что-то на глаз."""
     names = phrase_names(text)
     if guessed is None or len(guessed) != len(names):
         return
     parsed.weight_guessed = False
     for item in parsed.items:
-        scores = [max(_coverage(item.name, n), _coverage(n, item.name)) for n in names]
-        best = max(scores, default=0.0)
-        hits = [k for k, sc in enumerate(scores) if sc == best]
-        item.weight_guessed = guessed[hits[0]] if best > 0 and len(hits) == 1 else any(guessed)
+        k = _phrase_hit(item.name, names)
+        item.weight_guessed = guessed[k] if k is not None else any(guessed)
 
 
 def _is_blank_item(i: ParsedItem) -> bool:

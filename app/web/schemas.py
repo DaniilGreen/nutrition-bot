@@ -129,6 +129,11 @@ def logged_json(result: Any, tz: str) -> dict[str, Any]:
         "kind": "logged",
         "meal": meal_json(result.meal, tz),
         "totals": remaining_json(result.remaining),
+        # D-111: то же сообщение про другие дни — приёмы там; тост называет их день и ккал.
+        "also": [
+            {"day_offset": offset, "meal": meal_json(m, tz)}
+            for offset, m in getattr(result, "also", [])
+        ],
     }
 
 

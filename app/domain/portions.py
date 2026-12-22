@@ -15,6 +15,9 @@ DEFAULT_PIECE_WEIGHT_G = 100.0
 DEFAULT_PORTION_G = 300.0
 # Множители к дефолтной порции, когда у продукта нет своих пресетов S/M/L.
 PORTION_FALLBACK_FACTOR = {"small": 0.7, "medium": 1.0, "large": 1.4}
+# Вес штуки каталога больше оценки модели во столько раз — это упаковка, а не штука (D-111):
+# этикетка пишет в unit_weight_g массу нетто, и «одна мерка» протеина становилась 2450 г.
+PACKAGE_RATIO = 3.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +45,12 @@ def resolve_grams(
     # 2. Счёт штук ("два банана").
     if unit == "piece" and quantity is not None:
         piece = product_unit_weight_g or parsed_unit_weight_g
+        if (
+            product_unit_weight_g
+            and parsed_unit_weight_g
+            and product_unit_weight_g > PACKAGE_RATIO * parsed_unit_weight_g
+        ):
+            piece = parsed_unit_weight_g  # в каталоге упаковка: «вся пачка» придёт её весом
         if piece is not None:
             return GramsResolution(grams=quantity * piece, assumed=False)
         if grams_estimate is not None:

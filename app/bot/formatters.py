@@ -27,6 +27,7 @@ from app.application.results import (
     WeightLogged,
     WeightTrend,
 )
+from app.bot.ui.kit import also_line
 from app.domain.goals import Remaining
 from app.domain.inedible import edible_grams
 
@@ -105,7 +106,7 @@ def _meal_head(r: MealLogged) -> list[str]:
 
 
 def _meal_notes(r: MealLogged) -> list[str]:
-    notes = []
+    notes = [also_line(r.also)] if r.also else []  # D-111: другие дни того же сообщения
     if any(it.is_estimate for it in r.meal.items):  # INV-13: метка per-item, сноска поясняет
         notes.append("≈ — прикинул сам, приблизительно. Неверно? /products")
     if any(_is_stated(it) for it in r.meal.items):

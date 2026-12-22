@@ -200,6 +200,7 @@ def _to_dto(result: NluResult) -> ParsedMessage:
                     else None
                 ),
                 confidence=i.confidence,
+                day_offset=i.day_offset,
             )
             for i in result.items
         ],

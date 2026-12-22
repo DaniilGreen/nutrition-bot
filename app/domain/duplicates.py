@@ -16,6 +16,7 @@ from typing import Protocol, TypeVar
 
 from app.domain.naming import (
     _coverage,
+    _method_clash,
     _names_compatible,
     _prefixes,
     _qualifiers_t,
@@ -82,6 +83,7 @@ def group(rows: list[Candidate]) -> list[list[Candidate]]:
                 for g in groups
                 if quals == _qualifiers_t(g[0].display_name)
                 and not mine.isdisjoint(_prefixes(g[0].display_name))
+                and not _method_clash(row.display_name, g[0].display_name)
                 and min(
                     _coverage(row.display_name, g[0].display_name),
                     _coverage(g[0].display_name, row.display_name),

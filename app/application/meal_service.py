@@ -16,7 +16,7 @@ import operator
 import re
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import reduce
 
@@ -38,18 +38,21 @@ from app.domain.inedible import explain
 from app.domain.naming import (
     _NAME_THRESHOLD,
     _coverage,
+    _method_clash,
     _name_matches,
     _names_compatible,
     _norm,
     _qualifiers,
     _rag_qualifiers,
     _typo_matches,
+    eggs_renamed,
     match_names,
 )
 from app.domain.nutrition import macros_for_grams, reconcile_density, split_macros_from_kcal
 from app.domain.plausibility import (
     FALLBACK_DENSITY,
     MAX_YIELD_G,
+    alcohol_density,
     clamp_batch_grams,
     clamp_density,
     clamp_grams,
@@ -141,6 +144,8 @@ class MealService:
                 )
                 estimated = estimated or stated_estimate
                 continue
+            if eggs_renamed(parsed_item.name, parsed_item.canonical_key, raw_input):
+                parsed_item = replace(parsed_item, name="яйца", canonical_key="egg")  # D-111
             product = await self._resolve_product(parsed_item)
             estimated = estimated or product.is_estimate
             grams = _grams_for(parsed_item, product)
@@ -353,7 +358,7 @@ class MealService:
         запиннен (INV-2), спрашивать модель заново значило бы платить деньги
         за ответ, который обязан совпасть с уже записанным.
         """
-        macros = macros_for_grams(product.density, grams)
+        macros = macros_for_grams(_floored(product), grams)
         item = MealItem(
             name_snapshot=product.display_name,
             grams=grams,
@@ -610,7 +615,7 @@ class MealService:
                 product = await self._products.get_by_id(pick.product_id)
                 if product is None:
                     return None
-                raw = macros_for_grams(product.density, grams)
+                raw = macros_for_grams(_floored(product), grams)
                 items.append(MealItem(
                     name_snapshot=product.display_name, grams=grams,
                     macros=clamp_macros(raw) if is_alcoholic(product.display_name)
@@ -681,7 +686,7 @@ class MealService:
         if not probe or not 1 <= times <= _MAX_TIMES:
             return None
         for name in await self._meals.template_names(_require_id(user)):
-            if _qualifiers(probe) != _qualifiers(name):
+            if _qualifiers(probe) != _qualifiers(name) or _method_clash(probe, name):
                 continue
             if min(_coverage(probe, name), _coverage(name, probe)) >= _NAME_THRESHOLD:
                 return name, times
@@ -924,6 +929,7 @@ class MealService:
             existing is not None
             and not _is_blank_density(density)
             and _qualifiers(parsed_item.name) == _qualifiers(existing.display_name)
+            and not _method_clash(parsed_item.name, existing.display_name)
             and _same_unit(parsed_item.unit_weight_g, existing.unit_weight_g)
             and close_estimate(density, existing.density)
         ):
@@ -1020,8 +1026,23 @@ def _grams_for(parsed_item: ParsedItem, product: Product) -> float:
 def _item_macros(parsed_item: ParsedItem, product: Product, grams: float) -> Macros:
     """КБЖУ позиции из запиннутой плотности (INV-1/2). INV-14: алкоголь — ккал от этанола,
     доверяем (только границы); иначе Атвотер-сверка."""
-    raw = macros_for_grams(product.density, grams)
-    return clamp_macros(raw) if is_alcoholic(parsed_item.name) else vet_macros(raw)
+    raw = macros_for_grams(_floored(product, parsed_item.name), grams)
+    # Алкоголь — по любому из имён: «Sauvignon Blanc» из каталога «белое вино» иначе ушёл бы в
+    # Атвотер, и пол спирта тут же стёрся бы обратно до сахара.
+    alcohol = is_alcoholic(parsed_item.name) or is_alcoholic(product.display_name)
+    return clamp_macros(raw) if alcohol else vet_macros(raw)
+
+
+def _floored(product: Product, *names: str) -> Density:
+    """INV-14 (D-111): пол спирта и на записи из каталога — продукт, запиннутый до D-111 с ккал
+    одного сахара, больше не занижает запись. Имя человека («пиво Heineken») — вторым: в каталоге
+    может стоять одна марка. Этикетка (FR-27) — числа производителя, их не трогаем."""
+    d = product.density
+    if product.source == "label":
+        return d
+    for name in (product.display_name, *names):
+        d = alcohol_density(name, d)
+    return d
 
 
 def best_product_match(
@@ -1037,7 +1058,7 @@ def best_product_match(
     best_score = 0.0
     for product in products:
         pinned = product.display_name
-        if _rag_qualifiers(name) != _rag_qualifiers(pinned):
+        if _rag_qualifiers(name) != _rag_qualifiers(pinned) or _method_clash(name, pinned):
             continue  # INV-4.3: «творог 5%» ≠ «творог 9%», «Double cheeseburger» ≠ «cheeseburger»
         score = min(_coverage(name, pinned), _coverage(pinned, name))
         if score > best_score:
@@ -1061,7 +1082,7 @@ def _cook(items: list[RecipeItem]) -> tuple[Macros, float, bool]:
     pot: list[Macros] = []
     grams_total = 0.0
     for it in items:
-        d = gate_density(it.density, alcohol=it.alcohol or is_alcoholic(it.name))
+        d = gate_density(it.density, alcohol=it.alcohol or is_alcoholic(it.name), name=it.name)
         pot.append(macros_for_grams(d, it.grams))
         grams_total += it.grams
     return sum_macros(pot), grams_total, any(it.is_estimate for it in items)
@@ -1144,8 +1165,11 @@ def _density_of(parsed_item: ParsedItem) -> Density:
         fat_per_100g=parsed_item.fat_per_100g,
         carb_per_100g=parsed_item.carb_per_100g,
     )
-    trusted = parsed_item.from_label or is_alcoholic(parsed_item.name)
-    return clamp_density(raw if trusted else reconcile_density(raw))
+    if parsed_item.from_label:
+        return clamp_density(raw)
+    if is_alcoholic(parsed_item.name):  # INV-14: мимо Атвотера, но не ниже спирта (D-111)
+        return alcohol_density(parsed_item.name, clamp_density(raw))
+    return clamp_density(reconcile_density(raw))
 
 
 def _same_unit(a: float | None, b: float | None) -> bool:

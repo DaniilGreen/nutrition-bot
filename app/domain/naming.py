@@ -24,9 +24,12 @@ def _names_compatible(parsed_name: str, pinned_name: str) -> bool:
 
     INV-5.1: асимметрично — ключ уже утверждает идентичность, имя ловит грубый промах, поэтому
     уточнение засчитывается («куриная грудка» ⊂ «куриная грудка отварная»). INV-4.3 бьёт первой:
-    разошлись числа-квалификаторы («творог 5%»/«творог 9%») — разная еда при любом покрытии.
+    разошлись числа-квалификаторы («творог 5%»/«творог 9%») или способ приготовления — разная
+    еда при любом покрытии.
     """
     if _qualifiers(parsed_name) != _qualifiers(pinned_name):
+        return False
+    if _method_clash(parsed_name, pinned_name):  # «креветки вареные» ≠ «креветки жареные» (D-111)
         return False
     best = max(_coverage(parsed_name, pinned_name), _coverage(pinned_name, parsed_name))
     return best >= _NAME_THRESHOLD
@@ -131,6 +134,57 @@ def _qualifiers_t(name: str) -> tuple[str, ...]:
     return tuple(sorted(re.findall(r"\d+[.,]?\d*", stripped)))
 
 
+# Способ приготовления — часть идентичности, как жирность (D-111, INV-4.3): «креветки вареные с
+# головой» и «…жареные…» сходились по 3 словам из 4, и запись брала плотность жареных (180 вместо
+# 99) и их имя. Класс — по началу слова, исключения — где то же начало у другой еды: «варенье»,
+# «вареники», «печенье»/«печень». «Пару» без «на» — это «пару яиц», не способ. Аэрогриль — и гриль,
+# и духовка. ponytail: список начал; новая форма — строка сюда.
+_METHODS = (
+    ("boil", re.compile(r"\b(?:отварн|(?:с|про)?варен(?!ь|ик)|boil|luộc)")),
+    ("fry", re.compile(
+        r"\b(?:жарен|обжар|поджар|фри\b|фритюр|frie[ds]|fry|яичниц|глазун|chiên)"
+    )),
+    ("grill", re.compile(r"\b(?:грил(?!ьяж)|аэрогрил|grill|nướng|bbq|барбекю)")),
+    ("bake", re.compile(
+        r"\b(?:запеч|печен(?:ый|ая|ое|ые|ой|ого|ую|ым|ых)\b|baked|roast|духовк|аэрогрил)"
+    )),
+    ("steam", re.compile(r"\b(?:на пару\b|паров(?:ой|ая|ое|ые|ых|ом)\b|steam|hấp)")),
+)
+
+
+@lru_cache(maxsize=8192)
+def _methods(name: str) -> frozenset[str]:
+    text = _norm(name).replace("ё", "е")
+    return frozenset(kind for kind, rx in _METHODS if rx.search(text))
+
+
+def _method_clash(a: str, b: str) -> bool:
+    """Оба имени назвали способ, и способы не пересеклись — разная еда (D-111). Способ назван
+    у одного — не довод: «грудка» к «грудке отварной» подходит, решают остальные признаки."""
+    ma, mb = _methods(a), _methods(b)
+    return bool(ma) and bool(mb) and ma.isdisjoint(mb)
+
+
+# «Яйца 168 г» модель переписывала в «яичницу» под знакомый ключ `fried_eggs` (D-111). Яичницей
+# считаем, только когда её назвал человек: само блюдо или «жарил» рядом с яйцами.
+_FRIED_EGGS = re.compile(r"яичниц|глазун|fried_egg")
+_EGG = re.compile(r"\b(?:яйц|яиц)")
+_EGG_DISH = re.compile(r"яичниц|глазун|омлет|болтун|скрэмбл|scrambl|шакшук|пашот")
+_EGG_FRIED = re.compile(r"жар|fried")
+
+
+def eggs_renamed(name: str, key: str, raw: str) -> bool:
+    """Модель назвала яичницей то, что человек назвал яйцами (D-111): в позиции — яичница, во
+    фразе её нет, а яйца есть хоть в одной части без «жарил»."""
+    if not _FRIED_EGGS.search(f"{name} {key}".lower()):
+        return False
+    text = _norm(raw).replace("ё", "е")
+    if _EGG_DISH.search(text):
+        return False
+    parts = [p for p in re.split(r"[,;.\n]|\s+и\s+", text) if _EGG.search(p)]
+    return any(not _EGG_FRIED.search(p) for p in parts)
+
+
 # Слова-множители — те же числа (D-104): «Double cheeseburger» — две котлеты, как «burger 2 lớp»,
 # и не «cheeseburger». ponytail: начала слов; «двойн» ловит все падежи «двойной».
 _MULTIPLIERS = (("double", "2"), ("дабл", "2"), ("двойн", "2"),
@@ -154,14 +208,27 @@ def looks_like_key(name: str) -> bool:
     return bool(_KEY_RE.fullmatch((name or "").strip()))
 
 
+_PART_RE = re.compile(r"^(.*?)\s*(\d+(?:[.,]\d+)?)\s*(?:г|гр|грамм\w*|мл)?\s*$")
+
+
+def phrase_parts(text: str) -> list[tuple[str, float | None]]:
+    """Части фразы-списка «имя N г, имя N г» — той, что собирает фото (FR-34): имя и вес."""
+    out: list[tuple[str, float | None]] = []
+    for raw in (text or "").split(","):
+        part = raw.strip()
+        m = _PART_RE.match(part)
+        if m is None:
+            name, grams = part, None
+        else:
+            name, grams = m.group(1).strip(), float(m.group(2).replace(",", "."))
+        if name:
+            out.append((name, grams))
+    return out
+
+
 def phrase_names(text: str) -> list[str]:
     """Имена из фразы-списка «имя N г, имя N г» — той, что собирает фото (FR-34)."""
-    out = []
-    for part in (text or "").split(","):
-        name = re.sub(r"\s*\d+(?:[.,]\d+)?\s*(?:г|гр|грамм\w*|мл)?\s*$", "", part.strip())
-        if name:
-            out.append(name)
-    return out
+    return [name for name, _ in phrase_parts(text)]
 
 
 def _name_matches(query: str, candidate: str) -> bool:
@@ -222,6 +289,9 @@ def demo() -> None:
     assert phrase_names("виноград красный 79 г, яблоко целое 158 г") == [
         "виноград красный", "яблоко целое"
     ]
+    assert phrase_parts("пиво Corona Extra 4.5% 355 г, рис 300 г, соус") == [
+        ("пиво Corona Extra 4.5%", 355.0), ("рис", 300.0), ("соус", None)
+    ]
     assert _names_compatible("творог 5%", "Творог 5%")
     assert _names_compatible("куриная грудка", "грудка куриная")
     # Разная еда с общим префиксом склеиваться не должна (INV-4.2).
@@ -237,6 +307,21 @@ def demo() -> None:
     assert _rag_qualifiers("burger 2 lớp") == _rag_qualifiers("Двойной бургер")
     assert _names_compatible("Whey Double Rich Chocolate", "Whey")  # ключ модели решает сам
     assert _coverage("грудка", "куриная грудка отварная") > 0
+    # Способ приготовления различает еду, но только когда назван у обоих (D-111).
+    assert not _names_compatible("креветки вареные с головой и панцирем",
+                                 "креветки жареные с головой и панцирем")
+    assert not _names_compatible("грудка гриль", "грудка отварная")
+    assert _names_compatible("грудка", "куриная грудка отварная")
+    assert not _method_clash("куриное филе в аэрогриле", "куриное филе гриль")
+    assert not _method_clash("варенье клубничное", "клубника жареная")
+    assert not _method_clash("пару яиц", "яйца вареные")
+    assert _method_clash("картофель фри", "картофель отварной")
+    assert not _method_clash("печенье", "печень жареная")
+    assert eggs_renamed("яичница", "fried_eggs", "Яйца 168 грамм")
+    assert not eggs_renamed("яичница", "fried_eggs", "яичница из 3 яиц")
+    assert not eggs_renamed("яйца жареные", "fried_eggs_5", "жарил 2 яйца")
+    assert eggs_renamed("яичница", "fried_eggs", "2 яйца, картошка жареная")
+    assert not eggs_renamed("яйцо варёное", "egg_boiled", "2 яйца")
     print("сравнение имён: ок")
 
 

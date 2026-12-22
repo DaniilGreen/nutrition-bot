@@ -103,6 +103,17 @@
     toastAction(text, 'Отменить', 'data-undo="' + mealId + '"');
   }
 
+  /* D-111: одно сообщение про разные дни — приёмы и там. Тост называет их день и ккал, иначе
+     человек видит запись одного дня и думает, что второй потерялся. */
+  function alsoText(r) {
+    var w = { '-2': 'на позавчера', '-1': 'на вчера', '0': 'на сегодня', '1': 'на завтра' };
+    return (r.also || []).map(function (a) {
+      var d = a.day_offset;
+      var day = w[d] || (d < 0 ? -d + ' дн. назад' : 'через ' + d + ' дн.');
+      return ' · ещё ' + day + ': ' + n(a.meal.kcal) + ' ккал';
+    }).join('');
+  }
+
   /* MA-INV-69: удалённое возвращается из тоста. 8 с — «Отменить» требует времени прочесть и
      дотянуться (дизайн-системы дают 5–10 с, если в тосте есть действие). */
   function toastAction(text, label, attr) {
@@ -557,7 +568,7 @@
     if (state.tab === 'day' && toDaysAgo === state.daysAgo) return handle(r);
     if (r.meal) {
       toastUndo('Записал в ' + (toDaysAgo === 0 ? 'сегодня' : 'тот день') + ': ' +
-                mealTitle(r.meal) + ' · ' + n(r.meal.kcal) + ' ккал', r.meal.id);
+                mealTitle(r.meal) + ' · ' + n(r.meal.kcal) + ' ккал' + alsoText(r), r.meal.id);
     } else {
       toast('Готово.');
     }
@@ -4623,7 +4634,7 @@
       state.fresh = res.meal.id;
       state.freshScroll = true;
       state.open[res.meal.id] = true;
-      toastUndo('Записал · ' + n(res.meal.kcal) + ' ккал', res.meal.id);
+      toastUndo('Записал · ' + n(res.meal.kcal) + ' ккал' + alsoText(res), res.meal.id);
       if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
     } else if (res.kind === 'clarify') {
       state.clarify = res;

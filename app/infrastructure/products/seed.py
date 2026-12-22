@@ -34,6 +34,9 @@ CURATED: list[dict] = [
     {"key": "bliny", "name": "Блины", "kcal": 190, "p": 6, "f": 7, "c": 26, "sizes": None},
     {"key": "omelette", "name": "Омлет", "kcal": 180, "p": 11, "f": 14, "c": 2, "sizes": None},
     {"key": "fried_eggs", "name": "Яичница", "kcal": 190, "p": 13, "f": 15, "c": 1, "sizes": None},
+    # D-111: нейтральное яйцо. Без него «яйца 168 г» модель уводила в «яичницу» — единственный
+    # знакомый ей ключ с яйцом (190 вместо 143).
+    {"key": "egg", "name": "Яйцо куриное", "kcal": 143, "p": 12.6, "f": 9.5, "c": 0.7, "sizes": None},
     {"key": "oatmeal_water", "name": "Овсянка на воде", "kcal": 90, "p": 3, "f": 2, "c": 15, "sizes": None, "cat": "oatmeal"},
     {"key": "oatmeal_milk", "name": "Овсянка на молоке", "kcal": 120, "p": 4.5, "f": 4, "c": 16, "sizes": None, "cat": "oatmeal"},
     {"key": "buckwheat_boiled", "name": "Гречка отварная", "kcal": 110, "p": 4, "f": 1, "c": 21, "sizes": None},

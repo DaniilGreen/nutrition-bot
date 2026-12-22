@@ -67,6 +67,12 @@ class NluItem(BaseModel):
         "порядке и того же числа. По ней приложение решает, стоит ли спрашивать.",
     )
     confidence: float = Field(description="Уверенность по продукту, 0..1")
+    day_offset: int | None = Field(
+        default=None,
+        description="День ЭТОЙ позиции, когда одно сообщение про разные дни («на вчера ром, "
+        "пицца; на сегодня бургер»): -1, 0, … как day_offset сообщения. null — день как у "
+        "сообщения (обычный случай).",
+    )
 
 
 class NluResult(BaseModel):

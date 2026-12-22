@@ -56,6 +56,8 @@ class ParsedItem:
     label_photo_id: str | None = None  # FR-27: Telegram file_id фото этикетки (храним у продукта)
     # FR-34.3: вес ЭТОЙ позиции фото на глаз — человек не назвал ни тарелку, ни её саму.
     weight_guessed: bool = False
+    # D-111: день ЭТОЙ позиции, когда сообщение про разные дни; None — как у сообщения.
+    day_offset: int | None = None
 
 
 @dataclass
