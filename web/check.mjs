@@ -418,7 +418,7 @@ if (!fm) {
     const nw = feedModel({ meals: [{ ...m(1, 0), items: [it('капучино', 0)] }, { ...m(2, 0), items: [] }],
       sessions: [s(0, [1, 2], '19:02', '19:15')] }, false)[0];
     const nwh = block(nw);
-    if (/data-sessname=/.test(nwh) || !/свои цифры без веса/.test(nwh)) {
+    if (/data-sessname=/.test(nwh) || !/нет веса, только свои цифры/.test(nwh)) {
       problems.push('Позиция без веса: на месте кнопки должно быть пояснение, а кнопки — нет.');
     }
   }

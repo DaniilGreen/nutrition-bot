@@ -112,8 +112,8 @@ def _two_days(m: MealView) -> list[Check]:
     text = m.raw_input
     if not (_YESTERDAY.search(text) and _TODAY.search(text)):
         return []
-    return [Check("two_days", m.id, None, "Одно сообщение на два дня",
-                  "в тексте «вчера» и «сегодня» — записано всё на один день", None)]
+    return [Check("two_days", m.id, None, "Вчера и сегодня в одной записи",
+                  "в сообщении есть «вчера» и «сегодня», а всё легло в один день", None)]
 
 
 def _names(m: MealView) -> tuple[str, ...]:
@@ -130,7 +130,7 @@ def _repeats(meals: list[MealView]) -> list[Check]:
         if close and same and b.input_type != "quick":
             mins = int((b.eaten_at - a.eaten_at).total_seconds() // 60) or 1
             out.append(Check("repeat", b.id, None, "Похоже, записано дважды",
-                             f"то же самое за {mins} мин до этого", -round(b.kcal)))
+                             f"такая же запись за {mins} мин до этой", -round(b.kcal)))
     return out
 
 
@@ -178,8 +178,9 @@ def _grams(m: MealView) -> list[Check]:
         if n <= 0 or gap < GRAMS_MIN_G or gap / n < GRAMS_SHARE:
             continue
         delta = item.kcal * (n / item.grams - 1)
-        out.append(Check("grams", m.id, item.id, f"{_short(item.name)} · {_fmt(item.grams)} г",
-                         f"в тексте «{_fmt(n)} г»", round(delta), fix_grams=n))
+        out.append(Check("grams", m.id, item.id,
+                         f"{_short(item.name)} · записано {_fmt(item.grams)} г",
+                         f"в сообщении — {_fmt(n)} г", round(delta), fix_grams=n))
     return out
 
 
@@ -190,7 +191,7 @@ def _says(text: str, words: tuple[str, ...]) -> bool:
 
 def _cooking(m: MealView) -> list[Check]:
     out: list[Check] = []
-    said_word = "сказано" if m.input_type in TYPED else "распознано"
+    said_word = "в сообщении —" if m.input_type in TYPED else "на фото —"
     for i in m.items:
         if not i.product_name:
             continue
@@ -198,10 +199,10 @@ def _cooking(m: MealView) -> list[Check]:
         said = f"{m.raw_input} {i.name}" if len(m.items) == 1 else i.name
         if _says(said, _BOILED) and _says(i.product_name, _FRIED) and not _says(said, _FRIED):
             out.append(Check("cooking", m.id, i.id, f"{_short(i.name)} · {round(i.kcal)} ккал",
-                             f"{said_word} «отварные», взят продукт жареных", None))
+                             f"{said_word} отварные, а посчитаны как жареные", None))
         elif _says(said, _FRIED) and _says(i.product_name, _BOILED) and not _says(said, _BOILED):
             out.append(Check("cooking", m.id, i.id, f"{_short(i.name)} · {round(i.kcal)} ккал",
-                             f"{said_word} «жареные», взят продукт отварных", None))
+                             f"{said_word} жареные, а посчитаны как отварные", None))
     return out
 
 
@@ -215,7 +216,7 @@ def _alcohol(m: MealView) -> list[Check]:
         if kind is not None and per100 < kind[0]:
             delta = round((kind[1] - per100) * i.grams / 100)
             out.append(Check("alcohol", m.id, i.id, f"{_short(i.name)} · {round(i.kcal)} ккал",
-                             "меньше, чем даёт один спирт", delta))
+                             "калорий меньше, чем в одном только спирте", delta))
     return out
 
 
@@ -247,7 +248,8 @@ def demo() -> None:
     cookie = meal(2, "печенье 120 гр", [("Печенье овсяное", 40, 180)])
     g = find([cookie])
     assert len(g) == 1 and g[0].kind == "grams" and g[0].fix_grams == 120, g
-    assert g[0].delta_kcal == 360 and g[0].key == "grams:2:20" and g[0].detail == "в тексте «120 г»"
+    assert g[0].delta_kcal == 360 and g[0].key == "grams:2:20"
+    assert g[0].detail == "в сообщении — 120 г" and g[0].title.endswith("записано 40 г"), g
     # Число совпало с записью — молчим; «на 100 г» — плотность, не порция.
     assert find([meal(3, "печенье 40 г", [("Печенье", 40, 180)])]) == []
     assert find([meal(4, "сыр, на 100 г 300 ккал", [("Сыр", 30, 90)])]) == []
@@ -263,7 +265,7 @@ def demo() -> None:
     shrimp = MealView(6, t, "photo", "креветки отварные",
                       [Item(61, "Креветки отварные", 250, 450, "Креветки жареные")])
     sh = find([shrimp])
-    assert [c.kind for c in sh] == ["cooking"] and sh[0].detail.startswith("распознано"), sh
+    assert [c.kind for c in sh] == ["cooking"] and sh[0].detail.startswith("на фото"), sh
     # Фото: «сухари 18 г» написала модель, человек поправил на 5 г — сверять не с чем.
     assert find([meal(15, "сухари 18 г", [("сухари", 5, 20)], kind="photo")]) == []
     assert find([meal(16, "сухари 18 г", [("сухари", 5, 20)], kind="quick")]) == []

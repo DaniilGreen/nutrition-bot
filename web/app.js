@@ -19,9 +19,8 @@
   // Проверка идёт ДО регистрации слушателей: иначе на экране «открой из
   // Telegram» остаются живые обработчики, которые падают с невнятной ошибкой.
   if (!tg || !tg.initData) {
-    root.innerHTML = '<div class="card state err"><b>Открой из Telegram</b>' +
-      '<div class="mic" style="margin-top:6px">Аппка работает только внутри бота — ' +
-      'снаружи подпись не выдать.</div></div>';
+    root.innerHTML = '<div class="card state err"><b>Открой через Telegram</b>' +
+      '<div class="mic" style="margin-top:6px">Аппка работает только внутри бота.</div></div>';
     return;
   }
 
@@ -63,7 +62,7 @@
              тех пор, как конверт свели к одному. Из-за этого КАЖДАЯ ошибка
              показывалась как «Сервер ответил N», а ветки по коду молчали. */
           var err = body.error || (body.detail && body.detail.error) || {};
-          var e = new Error(err.message || 'Сервер ответил ' + r.status);
+          var e = new Error(err.message || 'Что-то не так на сервере (код ' + r.status + '). Попробуй ещё раз.');
           e.code = err.code;
           throw e;
         });
@@ -80,7 +79,7 @@
       return r.json().catch(function () { return {}; }).then(function (body) {
         if (r.ok) return body;
         var err = body.error || (body.detail && body.detail.error) || {};
-        var e = new Error(err.message || 'Сервер ответил ' + r.status);
+        var e = new Error(err.message || 'Что-то не так на сервере (код ' + r.status + '). Попробуй ещё раз.');
         e.code = err.code;
         throw e;
       });
@@ -109,7 +108,8 @@
     var w = { '-2': 'на позавчера', '-1': 'на вчера', '0': 'на сегодня', '1': 'на завтра' };
     return (r.also || []).map(function (a) {
       var d = a.day_offset;
-      var day = w[d] || (d < 0 ? -d + ' дн. назад' : 'через ' + d + ' дн.');
+      var day = w[d] || (d < 0 ? count(-d, 'день', 'дня', 'дней') + ' назад'
+        : 'через ' + count(d, 'день', 'дня', 'дней'));
       return ' · ещё ' + day + ': ' + n(a.meal.kcal) + ' ккал';
     }).join('');
   }
@@ -228,11 +228,11 @@
         '<div class="grip" aria-hidden="true"></div>' +
         '<div style="display:flex;gap:var(--s-2);align-items:flex-start">' +
           '<div style="flex-grow:1;min-width:0"><div class="sh-t">' + esc(sh.title) + '</div>' +
-          '<div class="mic" style="margin-top:4px">Поправь под сегодняшний — и запиши</div></div>' +
+          '<div class="mic" style="margin-top:4px">Поправь состав под сегодня и запиши</div></div>' +
           '<button class="x" data-sclose="1" aria-label="Закрыть">✕</button></div>' +
         '<div class="slist">' + rows + '</div>' +
         '<label class="composer" style="margin:0">' +
-          '<input id="sq" type="search" autocomplete="off" placeholder="Добавить: найди продукт" ' +
+          '<input id="sq" type="search" autocomplete="off" placeholder="Найди продукт, чтобы добавить" ' +
           'value="' + esc(sh.q) + '" aria-label="Добавить продукт в набор" ' +
           'style="flex-grow:1;background:none;border:0;color:var(--text);font:inherit;' +
           'outline:none;min-width:0">' + '<button class="scam" data-scam="1" aria-label="Фото этикетки">' +
@@ -315,7 +315,7 @@
         '<span style="color:var(--prot)">Б ' + n(x.t.p * x.per, 1) + '</span> · ' +
         '<span style="color:var(--fat)">Ж ' + n(x.t.f * x.per, 1) + '</span> · ' +
         '<span style="color:var(--carb)">У ' + n(x.t.c * x.per, 1) + '</span></span>' +
-      '<span class="mic" style="flex-basis:100%">Партия ' + n(x.t.g) + '\u00a0г · ' +
+      '<span class="mic" style="flex-basis:100%">Всего ' + n(x.t.g) + '\u00a0г · ' +
         n(x.t.kcal) + ' ккал</span>';
   }
 
@@ -335,7 +335,7 @@
         '<div class="grip" aria-hidden="true"></div>' +
         '<div style="display:flex;gap:var(--s-2);align-items:flex-start">' +
           '<div style="flex-grow:1;min-width:0"><div class="sh-t">' + esc(sh.title) + '</div>' +
-          '<div class="mic" style="margin-top:4px">Состав рецепта — плотность пересчитается</div></div>' +
+          '<div class="mic" style="margin-top:4px">Поменяешь состав — пересчитаю калорийность</div></div>' +
           '<button class="x" data-sclose="1" aria-label="Закрыть">✕</button></div>' +
         '<div class="slist">' + rows + '</div>' +
         '<label class="composer" style="margin:0">' +
@@ -350,7 +350,7 @@
         '<label class="field" style="margin:0"><span class="mic" style="flex-grow:1">' +
           'Вышло готового, г — если при готовке ушла вода</span>' +
           '<input id="ryield" class="num" type="number" inputmode="decimal" min="1" max="50000" ' +
-          'placeholder="= сумме" value="' + esc(sh.yieldG) + '"></label>' +
+          'placeholder="как сумма" value="' + esc(sh.yieldG) + '"></label>' +
         '<div class="sh-prev" id="rprev" style="flex-wrap:wrap">' + recipePreview(sh) + '</div>' +
         '<button class="primary" data-rsave="1"' + (sh.items.length ? '' : ' disabled') + '>' +
           'Сохранить рецепт</button>' +
@@ -406,9 +406,9 @@
        попадало только найденное в каталоге, а набранный текст молча пропадал. */
     var q = (sh.q || '').trim();
     var free = sh.parsing
-      ? '<button class="chip" disabled>разбираю…</button>'
+      ? '<button class="chip" disabled>добавляю…</button>'
       : q.length >= 2
-        ? '<button class="chip free" data-sfree="1">+ «' + esc(q) + '» — разобрать</button>'
+        ? '<button class="chip free" data-sfree="1">+ Добавить «' + esc(q) + '»</button>'
         : '';
     return free + sh.found.map(function (p) {
       return '<button class="chip" data-sadd="' + p.id + '">+ ' + esc(p.name) + '</button>';
@@ -568,7 +568,7 @@
   function logged(r, toDaysAgo) {
     if (state.tab === 'day' && toDaysAgo === state.daysAgo) return handle(r);
     if (r.meal) {
-      toastUndo('Записал в ' + (toDaysAgo === 0 ? 'сегодня' : 'тот день') + ': ' +
+      toastUndo('Записал на ' + (toDaysAgo === 0 ? 'сегодня' : 'тот день') + ': ' +
                 mealTitle(r.meal) + ' · ' + n(r.meal.kcal) + ' ккал' + alsoText(r), r.meal.id);
     } else {
       toast('Готово.');
@@ -850,7 +850,7 @@
       closeSheet();
       if (what === 'again') return logged(r, 0);
       if (what === 'remove') {
-        restoreToast('Убрал: ' + sh.title + (r.meal ? '' : ' — запись опустела и удалена'), r.undo);
+        restoreToast('Убрал ' + sh.title + '.' + (r.meal ? '' : ' Запись опустела, удалил её.'), r.undo);
       } else if (what === 'save') {
         toast(sh.title + ': было ' + n(r.old_grams) + ' г, стало ' + n(r.item.grams) + ' г.');
       } else {
@@ -991,7 +991,7 @@
     if (!off || off.day !== d) return html;
     var t = new Date(off.at);
     return html.replace('<section class="card">', '<section class="card">' +
-      '<div class="stale-mark" role="status">не обновлено · ' +
+      '<div class="stale-mark" role="status">данные на ' +
       (t.getHours() < 10 ? '0' : '') + t.getHours() + ':' +
       (t.getMinutes() < 10 ? '0' : '') + t.getMinutes() + '</div>');
   }
@@ -1253,7 +1253,7 @@
       /* FR-39.2: у набора каждая позиция с весом. «Свои цифры» без веса — объясняем сразу
          и вместо кнопки, а не отказом сервера после ввода имени. */
       act = '<div class="mic sess-a sess-no">Набором не сохранить: у «' + esc(g.noWeight) +
-        '» свои цифры без веса.</div>';
+        '» нет веса, только свои цифры.</div>';
     } else if (state.sessNaming === g.key) {
       act = '<div class="naming sess-a">' +
         '<label class="mic" for="sessname">Имя набора · ' + esc(g.count) +
@@ -1391,8 +1391,8 @@
                  m.items.every(function (i) { return i.grams > 0; });
     var acts = state.naming === m.id
       ? '<div class="naming">' +
-          '<label class="mic" for="setname">Как назвать набор? Дальше это слово запишет тот же ' +
-            'состав</label>' +
+          '<label class="mic" for="setname">Как назвать набор? Потом напишешь это имя, и я ' +
+            'запишу тот же состав.</label>' +
           '<div class="naming-row">' +
             '<input id="setname" type="text" maxlength="64" autocomplete="off" ' +
               'enterkeyhint="done">' +
@@ -1414,10 +1414,10 @@
        а смысл один раз над позициями. */
     var hint = isFresh
       ? '<div class="mic" style="padding:2px 0 4px;color:var(--accent)">только что · ' +
-        'тап по строке — поправить</div>'
+        'нажми на строку, чтобы поправить</div>'
       : state.daysAgo > 0
-        ? '<div class="mic" style="padding:2px 0 4px">↻ — ещё раз сегодня. ' +
-          'Тап по позиции — поправить.</div>' : '';
+        ? '<div class="mic" style="padding:2px 0 4px">↻ — записать ещё раз сегодня. ' +
+          'Нажми на позицию, чтобы поправить.</div>' : '';
     var body = head + '<div class="items">' + hint + shotThumbs(m.photos) + items + macros + acts +
       '</div>';
     return isFresh ? '<div class="fresh">' + body + '</div>' : body;
@@ -1557,7 +1557,7 @@
   /* FR-39.5: «Моё» вторым — рецепт должен находиться сразу после сохранения, даже несъеденный. */
   var SORTS = [['recent', 'Недавние'], ['mine', 'Моё'], ['frequent', 'Частые'], ['name', 'А–Я']];
   var WHY = { curated: 'выверено вручную', label: 'с этикетки',
-              manual: 'исправлено тобой', recipe: 'твой рецепт', llm: 'оценка модели' };
+              manual: 'исправлено тобой', recipe: 'твой рецепт', llm: 'примерная оценка' };
 
   /* Граммовка «по умолчанию» для «+» и шторки: последний раз, иначе привычная. */
   function refGrams(p) { return p.last_grams || p.usual_grams || 100; }
@@ -1676,7 +1676,7 @@
             : sort === 'name' || c.q ? 'Ничего не нашлось.' : 'Пока ничего не записано.') + '</div>';
         var hint = d.items.length
           ? '<div class="mic" style="padding:var(--s-2) var(--s-2) 0">' +
-            'Тап — выбрать порцию. «+» — записать сразу.</div>'
+            'Нажми на продукт, чтобы выбрать порцию, или на «+», чтобы записать сразу.</div>'
           : '';
         var sorts = '<div class="chips" role="group" aria-label="Порядок">' +
           SORTS.map(function (x) {
@@ -1777,20 +1777,18 @@
           '</div>' +
           (p.source === 'recipe'
             ? '<div class="mic" style="margin-top:var(--s-3);line-height:1.5">Это рецепт: ' +
-              'следующая правка состава пересчитает плотность из ингредиентов и заменит эти ' +
-              'цифры.</div>'
+              'когда поменяешь состав, я пересчитаю эти цифры по ингредиентам.</div>'
             : '') +
           '<button class="primary" id="save">Сохранить</button>' +
           '<div class="mic" style="margin-top:var(--s-3);line-height:1.5">' +
-            'Правка меняет будущие записи. Уже съеденное не двинется — в истории ' +
-            'хранится снимок на момент записи.</div></section>'
+            'Изменятся только новые записи. Уже записанное останется как было.</div></section>'
       : '<section class="card" style="margin-top:var(--s-3)">' +
           '<div style="display:flex;align-items:center;margin-bottom:var(--s-2)">' +
             '<span class="cap" style="flex-grow:1">На 100 г</span>' +
             '<button class="link" data-cedit="1">Править</button></div>' +
           '<div class="dtiles">' +
             tile(p.kcal_per_100g, 'ккал', '') + tile(p.protein_per_100g, 'белок', 'var(--prot)') +
-            tile(p.fat_per_100g, 'жир', 'var(--fat)') + tile(p.carb_per_100g, 'углев', 'var(--carb)') +
+            tile(p.fat_per_100g, 'жир', 'var(--fat)') + tile(p.carb_per_100g, 'углев.', 'var(--carb)') +
           '</div></section>';
     show(head + density + recipeCard(d.recipe, p) + recentCard(d.recent_items, p) +
          '<div class="pager"><button id="toList">К списку</button></div>');
@@ -1802,12 +1800,11 @@
     if (p.source !== 'recipe') return '';
     if (!r) {
       return card('Состав', '<div class="rcard"><div class="mic" style="padding:var(--s-2) 0 var(--s-3);' +
-        'line-height:1.5">Состав этого рецепта ' +
-        'не сохранился — его заводили до 15.10, тогда состав не хранили. Собери его здесь: дальше ' +
-        'его можно будет править, а плотность пересчитается сама.</div>' +
+        'line-height:1.5">Состав не сохранился: до 15 окт я его не хранил. Собери его здесь, ' +
+        'потом сможешь править, а калорийность пересчитается сама.</div>' +
         '<button class="primary" style="margin-top:0" data-recipe="' + p.id + '">' +
           'Собрать состав</button></div>',
-        'Съеденное раньше не изменится — в истории снимок на момент записи.');
+        'Уже записанное не изменится.');
     }
     var rows = r.items.map(function (i) {
       return '<div class="row"><span style="flex-grow:1">' + esc(i.name) + '</span>' +
@@ -1820,7 +1817,7 @@
       '<div class="mic" style="padding:var(--s-2) 0">' + weight + '</div>' +
       '<button class="primary" style="margin-top:var(--s-2)" data-recipe="' + p.id + '">' +
         'Править состав</button></div>',
-      'Правка пересчитает плотность рецепта. Съеденное раньше не изменится.');
+      'Калорийность пересчитается по новому составу. Уже записанное не изменится.');
   }
 
   function tile(v, label, color) {
@@ -1832,7 +1829,7 @@
      раза «↻ сегодня»: тот же вес по нынешней плотности каталога (§6.25). */
   function recentCard(items, p) {
     if (!items || !items.length) {
-      return card('Когда ел', '<div class="state">Этот продукт ещё не встречался в записях.</div>', '');
+      return card('История', '<div class="state">Этот продукт ещё не встречался в записях.</div>', '');
     }
     var rows = items.map(function (i) {
       return '<div class="row">' +
@@ -1843,9 +1840,9 @@
           'aria-label="Записать ' + n(i.grams) + ' г в сегодня">↻ сегодня</button>' +
       '</div>';
     }).join('');
-    return card('Когда ел', '<div class="items" style="padding-left:0">' + rows + '</div>',
-                'Ккал — по снимку на момент записи; «↻ сегодня» запишет тот же вес ' +
-                'по нынешней плотности.');
+    return card('История', '<div class="items" style="padding-left:0">' + rows + '</div>',
+                'Калории — как записались тогда. «↻ сегодня» запишет тот же вес ' +
+                'по нынешней калорийности.');
   }
 
   function field(id, label, value) {
@@ -1870,8 +1867,7 @@
       /* MA-INV-25: человек должен знать заранее, что история не поедет.
          Иначе он ждёт пересчёта съеденного и считает его отсутствие багом. */
       var vow = '<div class="mic" style="padding:0 var(--s-2) var(--s-3);line-height:1.55">' +
-        'Слияние меняет только каталог. Съеденное не пересчитается — в записях ' +
-        'лежит снапшот КБЖУ на момент записи.</div>';
+        'Объединение меняет только список продуктов. Уже записанное не пересчитается.</div>';
       if (!d.groups.length) {
         show('<section class="card"><div class="state">Дублей не нашлось.</div></section>' +
              '<div class="pager"><button id="toList">К списку</button></div>');
@@ -1893,12 +1889,12 @@
         var warn = g.safe ? '' :
           /* Предупреждение перед необратимым — это --alert, а не «недобор цели». */
           '<div class="mic" style="color:var(--alert);margin-top:var(--s-2);line-height:1.5">' +
-          'Плотности разошлись на ' + n(g.spread * 100) + '%. Слияние заметно двинет ' +
-          'будущие записи — проверь, точно ли это одна еда.</div>';
+          'Калорийность отличается на ' + n(g.spread * 100) + ' %. После объединения новые ' +
+          'записи заметно изменятся, проверь, что это один и тот же продукт.</div>';
         return '<section class="card" style="margin-top:var(--s-3)">' +
-          '<div class="cap" style="margin-bottom:var(--s-2)">Оставить одну запись</div>' +
+          '<div class="cap" style="margin-bottom:var(--s-2)">Какой продукт оставить</div>' +
           rows + warn +
-          '<button class="primary" data-merge="' + gi + '">Слить в выбранную</button></section>';
+          '<button class="primary" data-merge="' + gi + '">Объединить в выбранный</button></section>';
       }).join('');
       show(vow + blocks + '<div class="pager"><button id="toList">К списку</button></div>');
       state.cat._groups = d.groups;
@@ -1951,7 +1947,7 @@
     }
     return '<div class="mic">до воскресенья</div>' +
       '<div class="num" style="font-size:var(--f-body-s);font-weight:600">' +
-      (todayIn && !(t && t.kcal) ? 'с сегодня по ' : 'по ') + n(w.per_day_kcal) + '</div>' +
+      (todayIn && !(t && t.kcal) ? 'с сегодняшнего дня по ' : 'по ') + n(w.per_day_kcal) + '</div>' +
       '<div class="mic">в день</div>';
   }
 
@@ -1961,7 +1957,8 @@
     var over = w.balance_kcal > 0;
     if (w.verdict === 'few_logs') {
       return '<div class="wk muted"><div class="l"><div class="mic">Неделя</div>' +
-        '<div class="cap">Записано ' + n(w.logged_days) + ' дн. — для баланса маловато</div></div>' +
+        '<div class="cap">Записано ' + count(w.logged_days, 'день', 'дня', 'дней') +
+          ' — для недели маловато</div></div>' +
         '<div class="r"><span class="badge">мало записей</span></div></div>';
     }
     var right = weekRight(w, d.day);
@@ -1973,8 +1970,8 @@
         '<div class="num v"' + (over && !calm ? ' style="color:var(--warn)"' : '') + '>' +
         n(Math.abs(w.balance_kcal)) + ' <span class="unit">ккал</span></div></div>' +
       (right ? '<div class="r">' + right + '</div>'
-             : '<div class="mic full">Неделю уже не догнать — ешь по обычной цели, ' +
-               'с понедельника новая.</div>') +
+             : '<div class="mic full">Эту неделю уже не догнать: ешь по обычной цели, ' +
+               'с понедельника начнётся новая.</div>') +
       '</div>';
   }
 
@@ -2033,11 +2030,11 @@
 
   var ZONE_NAME = { cut: 'жиросжигание', maintain: 'поддержание', bulk: 'набор' };
   // D-107: trend — по тренду весов, blend — смесь замера InBody и весов.
-  var ZONE_SRC = { energy: 'по реальному расходу', scan: 'по замеру InBody', goal: 'из цели',
-    trend: 'по весам', blend: 'замер и весы' };
+  var ZONE_SRC = { energy: 'по замерам и дневнику', scan: 'по InBody', goal: 'из цели',
+    trend: 'по весам', blend: 'по весам и InBody' };
 
   function zoneLegend(z) {
-    if (!z) return '<span><i style="background:var(--danger)"></i>перебор</span>';
+    if (!z) return '<span><i style="background:var(--danger)"></i>сверх цели</span>';
     return '<span><i style="background:var(--bar)"></i>' + ZONE_NAME.cut + '</span>' +
       '<span><i style="background:var(' + (z.target === 'cut' ? '--warn' : '--bar') +
         ')"></i>' + ZONE_NAME.maintain + ' ' + n(z.cut_below) + '–' + n(z.bulk_above) +
@@ -2154,7 +2151,7 @@
      cal — калории, check — проверка записей, maint — поддержание, protein, complete, scan. */
 
   var PERIODS = [[7, 'Неделя'], [30, 'Месяц'], [90, '3 мес']];
-  var WORD = { good: 'Хорошо', look: 'Присмотрись', attention: 'Нужно внимание' };
+  var WORD = { good: 'Хорошо', look: 'Присмотрись', attention: 'Проседает' };
   var WORD_TONE = { good: 'var(--ok)', look: 'var(--warn)', attention: 'var(--alert)' };
   var CAT_NAME = { out: 'Еда вне дома', sweets: 'Сладкое', alcohol: 'Алкоголь' };
   var KIND_NAME = { cut: 'жиросжигание', maintain: 'поддержание', bulk: 'набор',
@@ -2241,7 +2238,7 @@
     var empty = !p.daily.some(function (x) { return x.meals > 0; });
     var side = empty
       ? card('За этот период записей нет',
-          '<div class="state">Выбери период побольше или запиши, что ешь, — итог появится сам.</div>', '')
+          '<div class="state">Выбери период побольше или запиши еду, итоги появятся сами.</div>', '')
       : kcalCard(p) + bodyCard(p, scans) + lookCard(p);
     return periods() + '<div class="tot-grid">' + weightHero(p, w) +
       '<div class="tot-side">' + side + '</div></div>';
@@ -2403,7 +2400,7 @@
       (d != null ? '<i class="mk" style="left:' + P(d).toFixed(1) + '%"></i>' : '') + '</span>';
     var labels = '<span class="tot-zl mic" aria-hidden="true"><span>дефицит</span>' +
       '<span style="left:' + P((lo + hi) / 2).toFixed(1) + '%">поддержание</span><span>набор</span></span>';
-    var verdict = d == null ? 'Мало полных дней — судить пока не по чему'
+    var verdict = d == null ? 'Мало полных дней, итог пока не посчитать'
       : heroWords(p)[0] + ' · ' + OWN_DAYS[z.target] + ' ' + n(s.counts[z.target] || 0) + ' из ' +
         count(s.full_days, 'дня', 'дней', 'дней');
     var said = d == null ? verdict : signed(d) + ' ккал в день от поддержания. ' + verdict + '.';
@@ -2469,8 +2466,7 @@
 
   function lookText(x, p) {
     if (x.key === 'diverged') {
-      return ['Поддержание под вопросом', 'весы ' + n(x.trend_kcal) + ', ' +
-        (x.body_source === 'energy' ? 'InBody ' : 'замер ') + n(x.body_kcal)];
+      return ['Весы и InBody не сходятся', 'весы ' + n(x.trend_kcal) + ', InBody ' + n(x.body_kcal)];
     }
     if (x.key === 'goal_off') {
       return ['Цель ' + n(x.goal_kcal) + ' — уже ' + (ZONE_IS[x.goal_zone] || ''),
@@ -2489,7 +2485,7 @@
     }
     if (x.key === 'daytime') {
       return [n(x.daytime) + ' из ' + n(x.weighins) + ' взвешиваний днём',
-        'утром до еды тренд точнее'];
+        'утром натощак вес точнее'];
     }
     var c = p.contributors.filter(function (y) { return y.key === x.part; })[0] || {};
     if (x.part === 'complete') {
@@ -2516,21 +2512,21 @@
 
   function heroWords(p) {
     var d = p.now.delta_per_day, t = p.target, B = 100;
-    if (d == null) return ['Мало полных дней', 'Записано меньше половины цели — судить не по чему.'];
-    var goal = t === 'cut' ? 'Цель — жиросжигание.' : t === 'bulk' ? 'Цель — набор.'
+    if (d == null) return ['Нет полных дней', 'Ни в одном дне не записано хотя бы полцели, итог пока не посчитать.'];
+    var goal = t === 'cut' ? 'Цель — похудение.' : t === 'bulk' ? 'Цель — набор.'
       : 'Цель — поддержание.';
     if (t === 'cut') {
       if (d < -B) return ['Дефицит', goal + ' В среднем ' + n(-d) + ' ккал в день ниже поддержания.'];
-      if (d < 0) return ['Почти на поддержании', goal + ' Дефицит есть, но маленький.'];
+      if (d < 0) return ['Почти на поддержании', goal + ' Дефицит есть, но совсем небольшой.'];
       if (d <= B) return ['На поддержании', goal + ' Дефицита нет.'];
-      return ['Выше поддержания', goal + ' В среднем +' + n(d) + ' ккал в день.'];
+      return ['Выше поддержания', goal + ' В среднем +' + n(d) + ' ккал в день сверх поддержания.'];
     }
     if (t === 'bulk') {
-      if (d > B) return ['Профицит', goal + ' В среднем +' + n(d) + ' ккал в день.'];
-      if (d >= -B) return ['На поддержании', goal + ' Профицита почти нет.'];
+      if (d > B) return ['Избыток', goal + ' В среднем +' + n(d) + ' ккал в день сверх поддержания.'];
+      if (d >= -B) return ['На поддержании', goal + ' Избытка почти нет.'];
       return ['Ниже поддержания', goal + ' В среднем ' + signed(d) + ' ккал в день.'];
     }
-    if (Math.abs(d) <= B) return ['На поддержании', goal + ' Так и есть.'];
+    if (Math.abs(d) <= B) return ['На поддержании', goal + ' Так и выходит.'];
     return [d < 0 ? 'Ниже поддержания' : 'Выше поддержания',
             goal + ' В среднем ' + signed(d) + ' ккал в день.'];
   }
@@ -2540,33 +2536,35 @@
   function maintWords(p) {
     var m = p.maintenance, z = p.zones;
     if (!m) {
-      return ['Поддержание из цели',
-        'Зоны считаются от ' + n(z.maintain_kcal) + ' — это цель, пересчитанная назад. ' +
-        'Взвешивайся раз в 4–5 дней: с шести взвешиваний за 6 недель поддержание встанет по весам.'];
+      return ['Поддержание пока из цели',
+        'Считаю от ' + n(z.maintain_kcal) + ': это твоя цель без поправки на режим. ' +
+        'Взвешивайся раз в 4–5 дней, после шести взвешиваний за 6 недель начну считать по весам.'];
     }
     var t = m.trend || {}, b = m.body;
-    var inbody = b && b.source === 'energy' ? 'по InBody' : 'по замеру';
     if (m.diverged) {
-      return ['Поддержание по весам',
-        'Весы и замер разошлись на ' + n(Math.abs(m.gap_kcal)) + ' ккал: по весам ' + n(t.kcal) +
-        ', ' + inbody + ' ' + n(b.kcal) + '. Зоны считаются от ' + n(m.kcal) + ' по весам. ' +
-        (t.kcal < b.kcal
-          ? 'Либо расход ниже замера, либо часть еды не доходит до дневника. Следующий замер покажет, кто прав.'
-          : 'Либо расход выше замера, либо в дневнике лишнее.')];
+      var more = t.kcal < b.kcal;
+      return ['Поддержание — по весам',
+        'Считаю поддержание по весам: ' + n(m.kcal) + ' ккал. InBody даёт ' + n(b.kcal) + ', на ' +
+        n(Math.abs(m.gap_kcal)) + (more ? ' больше' : ' меньше') + '. ' +
+        (more
+          ? 'Либо ты тратишь меньше, чем показал InBody, либо часть еды не попадает в дневник. '
+          : 'Либо ты тратишь больше, чем показал InBody, либо в дневнике лишнее. ') +
+        'Следующий замер InBody подскажет, в чём дело.'];
     }
     if (m.calibrating) {
-      return ['Весы копят данные',
-        n(t.weighins || 0) + ' взвешиваний из ' + n(t.need_weighins || 6) + ' за ' +
-        n((t.window_days || 42) / 7) + ' недель. Пока зоны — ' + inbody + ': ' + n(m.kcal) + '.'];
+      return ['Нужно больше взвешиваний',
+        'За ' + n((t.window_days || 42) / 7) + ' недель ' +
+        count(t.weighins || 0, 'взвешивание', 'взвешивания', 'взвешиваний') + ' из ' +
+        n(t.need_weighins || 6) + ' нужных. Пока считаю по InBody: ' + n(m.kcal) + '.'];
     }
     if (m.source === 'blend') {
       return ['Поддержание ' + n(m.kcal),
-        'Весы (' + n(t.kcal) + ') и ' + (b.source === 'energy' ? 'InBody' : 'замер') + ' (' +
-        n(b.kcal) + ') сходятся — берём среднее по точности.'];
+        'Весы дают ' + n(t.kcal) + ', InBody — ' + n(b.kcal) + ', это близко. Беру среднее, ' +
+        'ближе к более точному числу.'];
     }
-    return ['Поддержание по весам',
-      n(m.kcal) + ' по тренду весов за ' + n((t.window_days || 42) / 7) +
-      ' недель. Замера InBody нет — сверить не с чем.'];
+    return ['Поддержание — по весам',
+      n(m.kcal) + ' ккал по весам за ' + n((t.window_days || 42) / 7) +
+      ' недель. Замера InBody нет, сверить не с чем.'];
   }
 
   /* ── «Проверь записи» (B) ── */
@@ -2583,7 +2581,7 @@
   }
 
   function checkRow(c, full) {
-    var delta = c.delta_kcal == null ? '' : '≈ ' + signed(c.delta_kcal);
+    var delta = c.delta_kcal == null ? '' : '≈ ' + signed(c.delta_kcal) + ' ккал';
     return '<div class="tot-check" data-ckey="' + esc(c.key) + '" data-cdelta="' +
       Math.abs(c.delta_kcal || 0) + '">' +
       '<span class="tot-stripe" style="background:' + checkTone(c) + '"></span>' +
@@ -2591,9 +2589,11 @@
         (full ? '<div class="mic">' + esc(checkWhen(c)) + '</div>' : '') +
         '<div style="font-size:var(--f-body-s)">' + esc(c.title) + '</div>' +
         '<div class="mic">' + esc(c.detail) + '</div>' +
+        /* в полном списке разница — под описанием: справа на 320 px она теснила кнопки */
+        (full && delta ? '<div class="cap num">' + esc(delta) + '</div>' : '') +
         (full ? '<div class="tot-acts">' +
           (c.fix_grams != null
-            ? '<button class="badge" data-cfix="' + esc(c.key) + '">Поправить: ' +
+            ? '<button class="badge" data-cfix="' + esc(c.key) + '">Поправить на ' +
               n(c.fix_grams) + ' г</button>'
             : '<button class="badge" data-openday="' + esc(c.day || '') + '">Открыть день</button>') +
           '<button class="badge off" data-cok="' + esc(c.key) + '">Всё верно</button></div>' : '') +
@@ -2601,7 +2601,8 @@
       /* D-109: снимок рядом — сверить находку с тем, что было на тарелке */
       (full && c.photo ? '<button class="shot sm" data-shot-open="' + c.photo +
         '" aria-label="Снимок записи"><img data-shot="' + c.photo + '" alt=""></button>' : '') +
-      '<span class="num cap" style="white-space:nowrap">' + esc(delta) + '</span></div>';
+      (full ? '' : '<span class="num cap" style="white-space:nowrap">' + esc(delta) + '</span>') +
+      '</div>';
   }
 
   function kiloKcal(v) { return v >= 1000 ? n(v / 1000, 1) + ' тыс. ккал' : n(v) + ' ккал'; }
@@ -2630,10 +2631,11 @@
               ' записаны полностью' + (cm.partial ? ' · в ' + n(cm.partial) + ' записано мало' : '') +
               (cm.empty ? ' · ' + count(cm.empty, 'пустой', 'пустых', 'пустых') : ''), 'complete') +
       partRow('Точность', ac.word, ac.share, n(ac.share * 100) + ' % калорий без вопросов' +
-              (ac.checks ? ' · за период проверить: ' + n(ac.checks) : ''), 'check') +
+              (ac.checks ? ' · за период стоит проверить ' +
+                count(ac.checks, 'запись', 'записи', 'записей') : ''), 'check') +
       partRow('Без алкоголя', so.word, so.share, n(so.days) + ' из ' +
               count(so.of, 'дня', 'дней', 'дней') +
-              (alc && alc.kcal ? ' · алкоголь ' + n(alc.share * 100, 1) + ' % калорий' : ''), '') +
+              (alc && alc.kcal ? ' · на алкоголь ' + n(alc.share * 100, 1) + ' % калорий' : ''), '') +
       '</section>';
   }
 
@@ -2667,7 +2669,7 @@
       '<div class="tot-goal" style="bottom:' + y(p.goal_kcal) + 'px"></div>';
     var mid = xs[Math.floor(xs.length / 2)];
     return '<section class="card" style="margin-top:var(--s-3)"><div class="tot-h">' +
-      '<h2>Ккал по дням</h2><span class="mic">нажми на день</span></div>' +
+      '<h2>Калории по дням</h2><span class="mic">нажми на день</span></div>' +
       '<div class="tot-bars" style="height:' + H + 'px">' + band +
         '<div class="tot-bars-in">' + bars + '</div></div>' +
       '<div class="mic tot-axis"><span>' + shortDate(xs[0].date) + '</span><span>' +
@@ -2676,10 +2678,10 @@
       '<div class="legend"><span><i style="background:var(--bar)"></i>' + ZONE_NAME.cut +
         '</span><span><i style="background:' + (z.target === 'cut' ? 'var(--warn)' : 'var(--bar)') +
         '"></i>поддержание ' + n(z.cut_below) + '–' + n(z.bulk_above) + '</span>' +
-        '<span><i style="background:var(--danger)"></i>выше поддержания</span>' +
+        '<span><i style="background:var(--danger)"></i>набор</span>' +
         '<span><i style="background:var(--line)"></i>цель ' + n(p.goal_kcal) + '</span></div>' +
-      '<div class="mic note">' + esc('Поддержание ' + (ZONE_SRC[z.source] || '') +
-        (z.diverged ? ': замер и весы разошлись — взяты весы.' : '.')) + '</div></section>';
+      '<div class="mic note">' + esc('Поддержание — ' + (ZONE_SRC[z.source] || '') +
+        (z.diverged ? ': InBody с ними не сходится.' : '.')) + '</div></section>';
   }
 
   function selStrip(p) {
@@ -2714,17 +2716,18 @@
     var note = '';
     if (dk != null && ak != null && bk != null) {
       var less = dk < -50, more = dk > 50, slower = bk - ak > 0.3, faster = ak - bk > 0.3;
-      note = less && slower ? 'Ешь меньше, а вес меняется медленнее: либо упал расход, либо в ' +
+      note = less && slower ? 'Ты ешь меньше, а вес меняется медленнее: либо упал расход, либо в ' +
           'прошлый раз уходила вода.'
-        : less && faster ? 'Ешь меньше — и вес идёт быстрее. Сходится.'
-        : more && slower ? 'Ешь больше — и вес идёт медленнее. Сходится.'
-        : more && faster ? 'Ешь больше, а вес идёт быстрее: вода или пропуски в дневнике.'
-        : !less && !more ? 'Ешь столько же, сколько в прошлый период.' : '';
+        : less && faster ? 'Ты ешь меньше, и вес меняется быстрее, всё сходится.'
+        : more && slower ? 'Ты ешь больше, и вес меняется медленнее, всё сходится.'
+        : more && faster ? 'Ты ешь больше, а вес меняется быстрее: либо это вода, либо не всё ' +
+          'попало в дневник.'
+        : !less && !more ? 'Ты ешь столько же, сколько в прошлый период.' : '';
     }
-    return '<section class="card" style="margin-top:var(--s-3)"><h2 class="tot-h2">С прошлым периодом</h2>' +
+    return '<section class="card" style="margin-top:var(--s-3)"><h2 class="tot-h2">Сравнение с прошлым периодом</h2>' +
       '<div class="mic">' + esc(range(b.from, b.to) + ' против ' + range(a.from, a.to)) + '</div>' +
-      row('Ккал в полный день', n(b.kcal_per_day), n(a.kcal_per_day), arrow(dk)) +
-      row('Белок, г в день', n(b.protein_per_day), n(a.protein_per_day),
+      row('Калорий в полный день', n(b.kcal_per_day), n(a.kcal_per_day), arrow(dk)) +
+      row('Белок в день, г', n(b.protein_per_day), n(a.protein_per_day),
           arrow(a.protein_per_day != null && b.protein_per_day != null
                 ? b.protein_per_day - a.protein_per_day : null)) +
       row('Вес за период', bk == null ? '—' : signed(bk, 1) + ' кг',
@@ -2885,20 +2888,21 @@
     if (view === 'protein') {
       var d = res[1];
       return back() + card('Белок по дням', barChart(d, 'protein_g', d.goal.protein_g, 'var(--prot)'),
-          'Среднее ' + n(avg(d, 'protein_g')) + ' г при цели ' + n(d.goal.protein_g) + '.') +
+          'В среднем ' + n(avg(d, 'protein_g')) + ' г в день, цель ' + n(d.goal.protein_g) + '.') +
         contribCard(res[2], {
-          title: 'Откуда приходит белок', unit: 'г', color: 'var(--prot)',
-          note: 'Если весь белок идёт с одного продукта, пропустил его — просел весь день.'
+          title: 'Откуда белок', unit: 'г', color: 'var(--prot)',
+          note: 'Если белок в основном из одного продукта, без него проседает весь день.'
         });
     }
     if (view === 'complete') {
-      return back() + card('Полнота записей', heat(p),
-        'Полный день — записано хотя бы полцели этого дня. Дни, где записано мало, в итоги ' +
-        'не входят: скорее всего, там записано не всё.');
+      return back() + card('Всё ли записано', heat(p),
+        'Полный день — тот, где записано хотя бы полцели. Остальные дни в итоги не беру: ' +
+        'скорее всего, там записано не всё.');
     }
     if (view === 'scan') {
       return back() + (compCard(res[1]) ||
-        card('Состав тела', '<div class="state">Замеров InBody пока нет.</div>', '')) +
+        card('Состав тела', '<div class="state">Замеров InBody пока нет. Сфотографируй бланк ' +
+          'на экране «День».</div>', '')) +
         betweenCard(res[1]);
     }
     if (view === 'weight') return back() + weightDetail(p, res[1], res[2]);
@@ -2938,17 +2942,17 @@
       'line-height:1.1">' + (d == null ? '—' : signed(d)) +
       ' <span class="cap" style="letter-spacing:0">ккал в день</span></div>' +
       '<div style="margin-top:4px"><b>' + esc(heroWords(p)[0]) + '.</b> ' +
-      esc(signed(s.delta_total) + ' за ' + count(s.full_days, 'полный день', 'полных дня',
-          'полных дней') + ' — это около ' + n(Math.abs(kg), 1) + ' кг жира.') + '</div>' +
+      esc(signed(s.delta_total) + ' ккал за ' + count(s.full_days, 'полный день', 'полных дня',
+          'полных дней') + ', это около ' + n(Math.abs(kg), 1) + ' кг жира.') + '</div>' +
       '<div class="mic note">' + esc('Поддержание ' + n(z.maintain_kcal) + (err ? ' ± ' + n(err) : '') +
         (ZONE_SRC[z.source] ? ' — ' + ZONE_SRC[z.source] : '') + '.') + '</div>' +
-      '<button class="tot-link" data-tv="maint">Почему ' + n(z.maintain_kcal) + ' →</button></section>';
+      '<button class="tot-link" data-tv="maint">Откуда ' + n(z.maintain_kcal) + ' →</button></section>';
     var big = s.weeks.slice().sort(function (a, b) { return b.kcal - a.kcal; })[0];
     var weeksNote = big && big.kcal > 0
-      ? 'Неделя с ' + shortDate(big.from) + ' дала ' + signed(big.kcal) + '.'
+      ? 'Больше всего дала неделя с ' + shortDate(big.from) + ': ' + signed(big.kcal) + '.'
       : 'Ни одна неделя не ушла выше поддержания.';
     var weeks = card('По неделям', weeksChart(p), weeksNote +
-      ' Неделя с понедельника; в крайние попадают не все дни.');
+      ' Недели идут с понедельника, поэтому в первой и последней не все дни.');
     var sides = card('Дни ниже и выше поддержания',
       '<div class="field"><label>' + count(s.below.days, 'день', 'дня', 'дней') +
         ' ниже</label><span class="num">' +
@@ -2956,9 +2960,9 @@
       '<div class="field"><label>' + count(s.above.days, 'день', 'дня', 'дней') +
         ' выше</label><span class="num">' +
         signed(s.above.kcal) + '</span></div>',
-      s.bulk.days ? 'Из них ' + count(s.bulk.days, 'день', 'дня', 'дней') + ' набора: ' +
+      s.bulk.days ? 'Из них ' + count(s.bulk.days, 'день', 'дня', 'дней') + ' в зоне набора, это ' +
         signed(s.bulk.kcal) + '.'
-        : 'Дней набора нет.');
+        : 'Дней в зоне набора нет.');
     var cats = card('Куда уходят калории', p.categories.map(function (c) {
       return '<div style="padding:7px 0"><div class="tot-pr"><span>' + esc(CAT_NAME[c.key]) +
         '</span><span class="num cap">' + esc(kiloKcal(c.kcal).replace(' ккал', '') + ' · ' +
@@ -2967,8 +2971,8 @@
         '%;background:var(--bar)"></i></div>' +
         '<div class="mic" style="margin-top:3px">' + esc((c.key === 'alcohol' && c.days
           ? n(c.days) + ' дней · ' : '') + (c.examples.join(' · ') || 'нет')) + '</div></div>';
-    }).join(''), 'Категории — по названию позиции, без модели: «пицца» дома тоже попадёт ' +
-      'во «вне дома». Фото меню — всегда вне дома.');
+    }).join(''), 'Делю по названию блюда, поэтому и домашняя «пицца» попадёт во «вне дома». ' +
+      'Всё с фото меню — тоже вне дома.');
     return head + daysCard(p) + weeks + compareCard(p) + qualityCard(p) + sides + cats +
       contribCard(top, { title: 'Больше всего калорий' });
   }
@@ -2978,15 +2982,17 @@
     state.checksLeft = { n: items.length, kcal: r.kcal || 0 };
     return '<section class="card"><h2 class="tot-h2" style="margin:0">Проверь записи</h2>' +
       '<div id="chead" class="cap num">' + checkHead() + '</div>' +
-      '<div class="mic note">Правила из аудита, без модели. «Всё верно» запоминается и больше ' +
-      'не спрашивается. «Поправить» меняет вес так же, как правка руками.</div></section>' +
+      '<div class="mic note">Здесь записи, где записанное расходится со сказанным или ' +
+      'повторяется. Нажмёшь «Всё верно», и я больше не спрошу. «Поправить» меняет вес так же, ' +
+      'как правка вручную.</div></section>' +
       (items.length ? '<section class="card" style="margin-top:var(--s-3)">' +
         items.map(function (c) { return checkRow(c, true); }).join('') + '</section>' : '');
   }
 
   function checkHead() {
     var l = state.checksLeft || { n: 0, kcal: 0 };
-    return l.n ? n(l.n) + ' записей · ≈ ' + kiloKcal(l.kcal) : 'Всё проверено.';
+    return l.n ? count(l.n, 'запись', 'записи', 'записей') + ' · около ' +
+      n(l.kcal >= 1000 ? Math.round(l.kcal / 100) * 100 : l.kcal) + ' ккал' : 'Всё проверено.';
   }
 
   function checkDone(key, text, delta) {
@@ -3014,7 +3020,7 @@
     if (row) row.setAttribute('aria-busy', 'true');
     send('/api/checks/' + encodeURIComponent(key) + '/' + kind, { method: 'POST' })
       .then(function (r) {
-        checkDone(key, kind === 'fix' ? 'Поправлено: ' + n(r.grams) + ' г' : 'Отмечено: всё верно', delta);
+        checkDone(key, kind === 'fix' ? 'Поправил на ' + n(r.grams) + ' г' : 'Больше не спрошу', delta);
         state.lastDay = null;   /* день с этой записью перечитается при входе */
       })
       .catch(function (e) {
@@ -3037,7 +3043,7 @@
     if (m && m.body && m.trend && m.trend.kcal != null) {
       var rows = [['InBody', m.body.kcal, m.body.error, 'var(--prot)'],
                   ['Весы', m.trend.kcal, m.trend.error, 'var(--accent)']];
-      if (m.source === 'blend') rows.push(['Смесь', m.kcal, m.error, 'var(--ok)']);
+      if (m.source === 'blend') rows.push(['Среднее', m.kcal, m.error, 'var(--ok)']);
       var lo = Math.min.apply(null, rows.map(function (r) { return r[1] - 2 * r[2]; }));
       var hi = Math.max.apply(null, rows.map(function (r) { return r[1] + 2 * r[2]; }));
       var W = 300, X = function (v) { return ((v - lo) / (hi - lo) * W).toFixed(1); };
@@ -3045,7 +3051,7 @@
       var SH = rows.length * 38 + 6;
       /* потолок в пикселях: viewBox 300 на окне 1100 раздул бы подписи втрое (responsive.md) */
       bands = '<svg viewBox="0 0 ' + W + ' ' + SH + '" role="img" ' +
-        'aria-label="Источники поддержания с погрешностью" ' +
+        'aria-label="Поддержание по весам и по InBody, с погрешностью" ' +
         'style="display:block;width:100%;max-width:420px;overflow:visible">' +
         rows.map(function (r, i) {
           var y = 26 + i * 38;
@@ -3058,7 +3064,7 @@
             r[3] + '"/><text x="0" y="' + (y - 11) + '" fill="var(--text-muted)" font-size="11">' +
             esc(r[0] + ' ' + n(r[1]) + ' ± ' + n(r[2])) + '</text>';
         }).join('') + '</svg>' +
-        '<div class="legend"><span>● число · полоса ±σ</span><span>┆ записано в полный день ' +
+        '<div class="legend"><span>● оценка · полоса — погрешность</span><span>┆ ешь в среднем ' +
         n(it) + '</span></div>';
     }
     var t = m && m.trend, now = !m ? 0 : m.calibrating ? 1 : m.diverged ? 3 : m.source === 'blend' ? 2 : 0;
@@ -3066,18 +3072,20 @@
       return '<div class="tot-rule' + (now === k ? ' on' : '') + '"><b class="num">' + k + '</b>' +
         '<span>' + esc(text) + (extra ? ' <b>' + esc(extra) + '</b>' : '') + '</span></div>';
     }
-    var gap = m && m.gap_kcal != null ? 'Сейчас: ' + n(Math.abs(m.gap_kcal)) + ' при пороге ' +
-      n(m.diverge_kcal) + (m.diverged ? '; назад к смеси — ниже ' + n(m.return_kcal) : '') + '.' : '';
-    var rules = card(m && m.diverged ? 'Два источника разошлись' : 'Как выбирается число',
-      bands + rule(1, 'Взвешиваний меньше ' + n((t && t.need_weighins) || 6) + ' за ' +
-        n(((t && t.window_days) || 42) / 7) + ' недель — берём замер с пометкой «калибруется».') +
-      rule(2, 'Источники сходятся — смесь по точности: у кого полоса уже, у того голос больше.') +
-      rule(3, 'Разошлись больше чем на 2σ, а взвешиваний ' + n((t && t.trust_weighins) || 12) +
-        ' и больше — берём тренд весов и показываем пометку. Меньше — остаётся смесь.', gap),
+    var gap = m && m.gap_kcal != null ? 'Сейчас разница ' + n(Math.abs(m.gap_kcal)) + ', порог ' +
+      n(m.diverge_kcal) + '.' + (m.diverged ? ' К среднему вернусь, когда она станет меньше ' +
+      n(m.return_kcal) + '.' : '') : '';
+    var rules = card(m && m.diverged ? 'Весы и InBody не сходятся' : 'Как я считаю поддержание',
+      bands + rule(1, 'Меньше ' + count((t && t.need_weighins) || 6, 'взвешивания', 'взвешиваний',
+        'взвешиваний') + ' за ' + n(((t && t.window_days) || 42) / 7) +
+        ' недель — считаю по InBody.') +
+      rule(2, 'Весы и InBody близки — беру среднее, ближе к числу с более узкой полосой.') +
+      rule(3, 'Разница больше двух погрешностей, а взвешиваний ' + n((t && t.trust_weighins) || 12) +
+        ' и больше — считаю по весам. Меньше — остаётся среднее.', gap),
       w[1]);
-    var zones = '<div class="mic note" style="margin:var(--s-3) 4px 0">' + esc('Зоны: жиросжигание ниже ' +
-      n(z.cut_below) + ', поддержание ' + n(z.cut_below) + '–' + n(z.bulk_above) +
-      ', набор выше. «Весы · по дневнику» берёт то же число.') + '</div>';
+    var zones = '<div class="mic note" style="margin:var(--s-3) 4px 0">' + esc('Зоны: жиросжигание — до ' +
+      n(z.cut_below) + ', поддержание — ' + n(z.cut_below) + '–' + n(z.bulk_above) +
+      ', набор — выше ' + n(z.bulk_above) + '.') + '</div>';
     return head + rules + zones;
   }
 
@@ -3109,7 +3117,7 @@
          видит, что одна еда разбита надвое. */
       var v = i.amount != null ? i.amount : i.kcal;
       var dup = i.duplicate_group != null
-        ? '<button class="badge dup" data-dups="1">слить?</button>'
+        ? '<button class="badge dup" data-dups="1">объединить?</button>'
         : '';
       return '<div style="padding:7px 0">' +
         '<div style="display:flex;align-items:baseline;gap:var(--s-2)">' +
@@ -3127,8 +3135,7 @@
           '"></i></div></div>';
     }).join('');
     return card(o.title || 'Куда уходят калории', rows,
-      o.note || 'Столько калорий пришло с каждым продуктом за период. Не доля, ' +
-      'а сумма: долю легко улучшить, просто съев меньше.');
+      o.note || 'Сколько калорий за период дал каждый продукт.');
   }
 
   /* «18 июн»; год — только не текущий: история веса переходит через Новый год. */
@@ -3250,7 +3257,7 @@
     }).join('');
     var legend = z ? zoneLegend(z)
       : '<span><i style="background:' + color + '"></i>съедено</span>' +
-        '<span><i style="background:var(--danger)"></i>перебор</span>';
+        '<span><i style="background:var(--danger)"></i>сверх цели</span>';
     return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" ' +
       'aria-label="Столбчатый график, ' + xs.length + ' дней">' + zoneBands(W, y, z) + bars +
       '<line x1="0" y1="' + y(goal) + '" x2="' + W + '" y2="' + y(goal) +
@@ -3272,7 +3279,7 @@
     }).join('');
     /* Сетка из цветных квадратов невизуально не читается вовсе, а это
        флагманская метрика проекта. Одна подпись даёт её содержание. */
-    var said = 'Полнота записей за ' + n(p.daily.length) + ' дней: полных ' + n(full) +
+    var said = 'Записи за ' + count(p.daily.length, 'день', 'дня', 'дней') + ': полных ' + n(full) +
       ', записано мало ' + n(part) + ', пустых ' + n(none) + '.';
     return '<div class="heat" role="img" aria-label="' + esc(said) + '">' +
       cells + '</div>' +
@@ -3284,9 +3291,9 @@
   /* Виды верхней панели. Значения совпадают с ветками в hero() — разъедутся,
      и настройка начнёт молча не срабатывать. */
   var HEROES = [
-    ['bars',  'Два «осталось»',  'Крупно то, что ещё можно. Бары держат контекст.'],
+    ['bars',  'Два «осталось»',  'Крупно — сколько ещё можно, полоски — сколько уже съедено.'],
     ['rings', 'Кольца и список', 'Все четыре макроса разом, как в Apple Fitness.'],
-    ['kcal',  'Только калории',  'Минимум. Белок уходит в подпись.']
+    ['kcal',  'Только калории',  'Только калории, белок — мелкой строкой.']
   ];
 
   /* Превью строится теми же функциями, что и боевая панель, но на данных
@@ -3339,16 +3346,17 @@
               '<span style="flex-grow:1;font-size:var(--f-body-s)">' + esc(o[1]) +
               '</span></div>';
           }).join(''),
-          'Ккал, белок, жир и углеводы дня под записью. Тап по блоку в самой карточке — то же самое.') +
+          'Как показать итоги дня под записью в боте. Переключить можно и нажатием на этот блок ' +
+          'в самой карточке.') +
 
-        group('Подвал панели',
+        group('Нижняя строка панели',
           [['meals', 'Приёмов за день'], ['weight', 'Последний вес']].map(function (o) {
             return '<div class="pick' + ((p.foot_third || 'weight') === o[0] ? ' on' : '') + '"' + pk((p.foot_third || 'weight') === o[0]) +
               ' data-foot="' + o[0] + '"><span class="dot"></span>' +
               '<span style="flex-grow:1;font-size:var(--f-body-s)">' + esc(o[1]) +
               '</span></div>';
           }).join(''),
-          'Третья ячейка подвала. Жир и углеводы остаются на месте.') +
+          'Что показать справа внизу. Жир и углеводы останутся на месте.') +
 
         group('Ввод',
           [[false, 'Начинать с текста'], [true, 'Сразу открывать микрофон']].map(function (o) {
@@ -3357,9 +3365,9 @@
               '<span style="flex-grow:1;font-size:var(--f-body-s)">' + esc(o[1]) +
               '</span></div>';
           }).join(''),
-          'Микрофон сразу — быстрее, но клиент спросит доступ на первом же экране.') +
+          'Микрофон сразу — быстрее, но Telegram попросит доступ к нему при первом открытии.') +
 
-        group('Граница суток',
+        group('Когда начинается новый день',
           [[0, 'В полночь'], [3, 'В 3:00'], [4, 'В 4:00'], [5, 'В 5:00'], [6, 'В 6:00']]
             .map(function (o) {
               var on = (p.day_start || 0) === o[0];
@@ -3368,7 +3376,8 @@
                 '<span style="flex-grow:1;font-size:var(--f-body-s)">' + esc(o[1]) +
                 '</span></div>';
             }).join(''),
-          'С какого часа начинается новый день. Перекус после полуночи засчитается во вчера.') +
+          'Например, если выбрать «В 4:00», перекус в два часа ночи попадёт во вчерашний день. ' +
+          'Прошлые дни пересчитаются так же.') +
 
         group('Период в Итогах',
           [[7, 'Неделя'], [30, '30 дней'], [90, '3 месяца']].map(function (o) {
@@ -3387,7 +3396,7 @@
                 '<span style="flex-grow:1;font-size:var(--f-body-s)">' + esc(o[1]) +
                 '</span></div>';
             }).join(''),
-          'От режима зависит раскладка макросов при пересчёте цели.') +
+          'От режима зависит, как цель делится на белки, жиры и углеводы.') +
 
         group('Цель по проценту жира',
           [[null, 'Не считать'], [20, '20%'], [18, '18%'], [15, '15%'], [12, '12%'],
@@ -3399,7 +3408,7 @@
               '</span></div>';
           }).join(''),
           'Нужна только для срока в «Итогах»: на калории, белок и расход не влияет. ' +
-          'Процент — в единицах InBody, он ниже, чем показал бы другой метод.') +
+          'Процент — как его меряет InBody: обычно он ниже, чем при других способах.') +
 
         bodyGroups(p, g, o) +
 
@@ -3409,8 +3418,7 @@
           field('gf', 'Жир, г', g.fat_g) +
           field('gc', 'Углеводы, г', g.carb_g) +
           '<button class="primary" id="saveGoal">Сохранить цели</button>',
-          'Белок можно задать на килограмм веса — тогда цель поедет вслед за весом, ' +
-          'а не устареет в тот момент, когда ты худеешь.') +
+          'Белок можно задать на килограмм веса, тогда цель будет меняться вместе с весом.') +
 
         group('Белок на килограмм',
           field('gpk', 'г на кг веса', 2) +
@@ -3418,15 +3426,15 @@
           o && o.proposal
             ? 'Есть свежий замер InBody — белок точнее считать от безжировой массы: ' +
               'кнопка «Пересчитать цели» выше.'
-            : 'Нужен хотя бы один замер веса — иначе умножать не на что.') +
+            : 'Нужно хотя бы одно взвешивание.') +
 
         group('День',
           '<div class="field"><label for="tz">Часовой пояс</label>' +
           '<input id="tz" style="width:150px;text-align:left" value="' + esc(d.timezone) + '"></div>' +
           '<button class="primary" id="saveTz">Сохранить</button>',
-          'Часовой пояс режет сутки: сменив его, ты двигаешь границы всех дней задним числом.') +
+          'От пояса зависит, где кончается день. Сменишь его, и сдвинутся границы прошлых дней тоже.') +
 
-        group('О приложении',
+        group('Сообщить о проблеме',
           '<div class="composer" style="margin:0">' +
             '<input id="bug" type="text" placeholder="Что пошло не так?" ' +
               'style="flex-grow:1;background:none;border:0;color:var(--text);font:inherit;' +
@@ -3435,8 +3443,7 @@
               '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
               'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
               '<path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div>',
-          'Вместе с текстом уйдут последние записи — без них «посчитало не так» ' +
-          'не воспроизвести.') +
+          'Вместе с текстом отправлю последние записи, без них не понять, что пошло не так.') +
 
         group('Ассистент',
           row('Модель', d.coach.model) +
@@ -3446,8 +3453,9 @@
             'color:var(--text-muted)">' + esc(spentLine(d.coach.spent_usd, d.coach.limit_usd)) +
             '</span></div>',
           d.coach.available
-            ? 'Лимит жёсткий: при исчерпании ассистент отвечает отказом, а не молча хуже.'
-            : 'Ключ не настроен — вкладка AI недоступна.') +
+            ? 'Когда лимит кончится, ассистент перестанет отвечать до следующего месяца, ' +
+              'но хуже отвечать не станет.'
+            : 'Ассистент не подключён — вкладка AI не работает.') +
 
         limitGroup(d) +
 
@@ -3489,8 +3497,7 @@
           tile('formula', 'По формуле', o.formula_bmr, 'рост, вес, возраст',
                o.formula_bmr == null) +
         '</div>',
-        'Обмен по InBody точнее при нетипичном составе тела: он не опирается на ' +
-        'средний состав по весу.') +
+        'InBody точнее, если мышц или жира у тебя больше, чем обычно бывает при таком весе.') +
       group('Активность',
         acts.map(function (a) {
           var on = act === a[0];
@@ -3509,7 +3516,7 @@
               n(g.protein_g) + ' г</span></div>' +
             '<button class="primary" data-scanprop="1">Пересчитать цели</button>' +
             '<div id="propslot"></div>',
-            'Жиру белок не нужен — считаем от ' + n(prop.fat_free_kg, 1) +
+            'Жиру белок не нужен — считаю от ' + n(prop.fat_free_kg, 1) +
             ' кг безжировой массы, но не меньше 1,6 г на кг веса.')
         : '');
   }
@@ -3577,7 +3584,7 @@
     var lim = d.ai_limit;
     if (!lim) return '';
     var cur = Number(lim.usd);
-    return group('Лимит на ИИ',
+    return group('Лимит на ассистента и фото',
       lim.options.map(function (v) {
         var on = v === cur;
         return '<div class="pick' + (on ? ' on' : '') + '"' + pk(on) +
@@ -3593,8 +3600,8 @@
 
   function limitNote(spent, limit) {
     return 'Потрачено ' + spentLine(spent, limit) + ' в ' + MONTHS_IN[new Date().getMonth()] +
-      '. Новый лимит действует сразу. При исчерпании отказывают только ассистент и фото; ' +
-      'запись текстом и голосом — никогда.';
+      '. Новый лимит действует сразу. Когда лимит кончится, перестанут работать только ' +
+      'ассистент и фото. Текст и голос записываются всегда.';
   }
 
   /* Отметка переключается сразу, а тексты с цифрами — по ответу сервера: показывать
@@ -3726,7 +3733,7 @@
     var budget = !b ? '' :
       '<span class="budgetTag' + (low ? ' low' : '') + '">' +
         (b.available ? '$' + n(b.spent_usd, 2) + ' из $' + n(b.limit_usd, 2)
-                     : 'ключ не настроен') + '</span>';
+                     : 'не подключён') + '</span>';
 
     /* Поле ввода последним и прижато к низу: разговор идёт снизу вверх, как
        в любом чате, и рука не тянется через весь экран. */
@@ -3815,7 +3822,7 @@
       if (!r.ok) {
         return r.json().catch(function () { return {}; }).then(function (body) {
           var err = body.error || {};
-          var e = new Error(err.message || 'Сервер ответил ' + r.status);
+          var e = new Error(err.message || 'Что-то не так на сервере (код ' + r.status + '). Попробуй ещё раз.');
           e.code = err.code;
           throw e;
         });
@@ -3906,8 +3913,9 @@
         '<circle cx="12" cy="13" r="3.4"/></svg></button>' +
       '<input id="say" type="text" inputmode="text" autocomplete="off" ' +
         'placeholder="' + (writeDay()
-          ? esc('Что съел ' + (state.lastDay ? title(state.lastDay).toLowerCase() : 'в тот день') + '?')
-          : 'Что съел? Или скажи голосом') +
+          ? esc('Еда за ' + (state.lastDay ? title(state.lastDay).toLowerCase() : 'тот день') +
+            ' — текстом или голосом')
+          : 'Что ешь? Можно голосом') +
         '" value="' + esc(state.text || '') + '">' +
       /* Стрелка в разметке всегда, на вводе только переключается видимость (MA-INV-85):
          подмена поля на первом символе рвала набор клавиатуры, и буква пропадала. */
@@ -4015,12 +4023,12 @@
       ? 'Последняя запись в ' + esc(p.last_at) + '. Что было после?'
       : 'Сегодня записей ещё нет. Что уже было?';
     return '<section class="card pace" style="margin-top:var(--s-3)">' +
-      '<div class="mic">К ' + hh(p.hour) + ' у тебя обычно ' + n(p.norm_kcal) + '</div>' +
+      '<div class="mic">К ' + hh(p.hour) + ' у тебя обычно ' + n(p.norm_kcal) + ' ккал</div>' +
       '<div class="num" style="font-size:var(--f-t1);font-weight:700;color:var(--warn);' +
         'line-height:1.1">' + n(p.today_kcal) + '</div>' +
       '<div class="mic" style="margin-top:6px;line-height:1.5">' + when + '</div>' +
       '<div class="chips">' + chips +
-        '<button class="chip off" data-pace-off="1">Ничего не ел</button></div>' +
+        '<button class="chip off" data-pace-off="1">Больше ничего не было</button></div>' +
       '</section>';
   }
 
@@ -4030,10 +4038,8 @@
   var TARGET_WORD = { cut: 'похудение', maintain: 'поддержание', bulk: 'набор' };
   var ACTIVITY_WORD = { low: 'мало движения', medium: 'средняя', high: 'много' };
 
-  function ddmm(iso) {
-    var a = String(iso).split('-');
-    return a[2] + '.' + a[1] + '.' + a[0];
-  }
+  /* «8 дек» вместо «08.12.2026»: так же, как даты в «Итогах» (shortDate). */
+  function ddmm(iso) { return shortDate(iso); }
 
   /* Ось — изменение от первого замера, а не абсолютные кг: на общей шкале
      15–45 кг сдвиг на килограмм даёт плоские линии, а две оси нечестны.
@@ -4051,7 +4057,7 @@
         '<rect x="35" y="75" width="10" height="10" fill="var(--data)"/>' +
         '<rect x="255" y="75" width="10" height="10" fill="var(--surface)" stroke="var(--data)" stroke-width="1.5"/>' +
         '</svg>' +
-        '<div class="comprow"><span>' + ddmm(first.date) + '</span><span>след. замер</span></div>' +
+        '<div class="comprow"><span>' + ddmm(first.date) + '</span><span>следующий замер</span></div>' +
         '<div class="legend"><span><i class="dotf"></i>жир ' + n(first.body_fat_kg, 1) +
         ' кг → ?</span><span><i class="sqm"></i>мышцы ' + n(first.skeletal_muscle_kg, 1) +
         ' кг → ?</span></div>';
@@ -4100,7 +4106,7 @@
         ddmm(last.date) + '</span></div>' +
       '<div class="legend"><span><i class="dotf"></i>жир</span>' +
       '<span><i class="sqm"></i>мышцы</span>' +
-      '<span><i style="background:var(--surface-3)"></i>±1 кг — шум прибора</span></div>';
+      '<span><i style="background:var(--surface-3)"></i>±1 кг — погрешность прибора</span></div>';
   }
 
   function compRow(label, a, b, unit, digits) {
@@ -4114,37 +4120,37 @@
   function diaryBlock(o) {
     var d = o.diary;
     if (!d) return '';
-    var since = d.since ? ddmm(d.since).slice(0, 5) : '';
+    var since = d.since ? ddmm(d.since) : '';
     var title = 'Сверка с дневником', color = 'var(--text)', text;
     if (d.verdict === 'waiting' && d.days < 7) {
-      text = 'Сверка с дневником появится через неделю записей после замера ' + since + '.';
+      text = 'Сверка с дневником появится после недели записей с ' + since + '.';
     } else if (d.verdict === 'waiting') {
       text = d.deficit_kcal >= 0
-        ? 'С ' + since + ' по дневнику дефицит ≈ ' + n(d.deficit_kcal) + ' ккал — около ' +
-          n(Math.abs(d.expected_kg), 1) + ' кг веса, в основном жир. Следующий замер ' +
+        ? 'С ' + since + ' по дневнику дефицит около ' + n(d.deficit_kcal) + ' ккал, это ' +
+          'примерно ' + n(Math.abs(d.expected_kg), 1) + ' кг, в основном жир. Следующий замер ' +
           'покажет, сколько ушло на самом деле.'
-        : 'С ' + since + ' записано больше расхода на ' + n(-d.deficit_kcal) +
-          ' ккал — около +' + n(d.expected_kg, 1) + ' кг. Следующий замер покажет, так ли это.';
+        : 'С ' + since + ' записано на ' + n(-d.deficit_kcal) + ' ккал больше расхода, ' +
+          'это около +' + n(d.expected_kg, 1) + ' кг. Следующий замер покажет, так ли это.';
       if (d.days >= 14 && d.logged_days < 0.8 * d.days) {
-        text += ' Записано ' + n(d.logged_days) + ' дн. из ' + n(d.days) +
-          ' — сверка будет неточной.';
+        text += ' Записано ' + count(d.logged_days, 'день', 'дня', 'дней') + ' из ' + n(d.days) +
+          ', сверка выйдет неточной.';
       }
     } else if (d.verdict === 'few_logs') {
-      text = 'Записано ' + n(d.logged_days) + ' дн. из ' + n(d.days) +
-        ' — сверять дневник с замерами не по чему.';
+      text = 'Записано ' + count(d.logged_days, 'день', 'дня', 'дней') + ' из ' + n(d.days) +
+        ' — сверять пока не с чем.';
     } else {
       var exp = signed(d.expected_kg, 1), got = signed(d.actual_kg, 1);
       if (d.verdict === 'agree') {
         title = 'Сходится';
-        text = 'Ждали ' + exp + ' кг, весы показали ' + got + ' кг. Цифрам дневника можно верить.';
+        text = 'По дневнику ждали ' + exp + ' кг, весы показали ' + got + '. Дневнику можно верить.';
       } else if (d.verdict === 'less_lost') {
         title = 'Ушло меньше, чем ждали'; color = 'var(--alert)';
-        text = got + ' кг вместо ' + exp + '. Обычно так, если не всё записано ' +
-          'или расход ниже расчётного.';
+        text = got + ' кг вместо ' + exp + '. Обычно так бывает, если записано не всё ' +
+          'или расход ниже, чем я думал.';
       } else {
         title = 'Ушло больше, чем ждали'; color = 'var(--alert)';
-        text = got + ' кг вместо ' + exp + '. Расход, похоже, выше расчётного — ' +
-          'или часть потери вода.';
+        text = got + ' кг вместо ' + exp + '. Похоже, расход выше, чем я думал, ' +
+          'или часть ушедшего — вода.';
       }
     }
     return '<div class="wk"><div class="l">' +
@@ -4157,8 +4163,9 @@
     var e = o.energy;
     if (!e) return '';
     if (e.verdict === 'few_logs') {
-      return '<div class="mic note">Расход по дневнику: записано ' + n(e.logged_days) +
-        ' полных дн. из ' + n(e.days) + ', для расчёта нужно от ' + n(e.need_days) + '.</div>';
+      return '<div class="mic note">Чтобы посчитать расход, нужен ' +
+        count(e.need_days, 'полный день', 'полных дня', 'полных дней') + ', а записано ' +
+        n(e.logged_days) + ' из ' + n(e.days) + '.</div>';
     }
     if (e.verdict !== 'ok') return '';
     var lo = e.tdee_kcal - e.error_kcal, hi = e.tdee_kcal + e.error_kcal;
@@ -4167,8 +4174,8 @@
       (e.proposable
         ? '<div class="opts"><button data-scanprop="1">Посмотреть новые цели</button></div>' +
           '<div id="propslot"></div>'
-        : '<div class="mic note">Разброс пока широкий — ещё один замер через месяц, и можно ' +
-          'будет предложить цель по расходу.</div>');
+        : '<div class="mic note">Пока слишком неточно. Сделай ещё один замер через месяц, ' +
+          'и я предложу цели по расходу.</div>');
   }
 
   /* Балл прибора (MA-INV-62): число и разница, без стрелок и цвета. Формула у
@@ -4184,20 +4191,20 @@
       '<span class="unit"> из 100</span></div>' +
       '<div class="num d">' + esc(tail) + '</div></div>' +
       (prev && prev.inbody_score != null ? '' :
-        '<div class="mic note">Сводная оценка прибора: за каждый килограмм мышц сверх нормы ' +
-        'балл растёт, за килограмм жира — падает. В расчёты не входит.</div>');
+        '<div class="mic note">Это общая оценка InBody: балл растёт за каждый килограмм мышц ' +
+        'сверх нормы и падает за килограмм жира. В мои расчёты он не входит.</div>');
   }
 
   var FORECAST_WORD = {
     one_scan: 'Темп и срок появятся после второго замера.',
-    too_soon: 'Между замерами меньше месяца — темп считаю от 28 дней: короче разница тонет ' +
-              'в погрешности прибора.',
+    too_soon: 'Между замерами меньше месяца, а темп я считаю от 28 дней: за меньший срок ' +
+              'разницу не отличить от погрешности.',
     no_target: 'Поставь цель по проценту жира в настройках — посчитаю срок.',
     reached: 'Цель по проценту жира уже достигнута.',
     noisy: 'Темп пока не отличить от погрешности прибора — срок посчитаю после следующего ' +
            'замера.',
     wrong_way: 'Жир прибавляется — срок до цели не считаю.',
-    too_far: 'При нынешнем темпе до цели больше двух лет — срок не показываю, он всё равно ' +
+    too_far: 'При таком темпе до цели больше двух лет — срок не показываю, он всё равно ' +
              'сдвинется.'
   };
 
@@ -4222,19 +4229,19 @@
       return '<div class="bwc"><div class="mic">' + label + '</div>' +
         '<div class="num v" style="color:' + tone + '">' + signed(v, 1) + '</div>' +
         '<div class="mic">кг в месяц</div>' +
-        '<div class="mic faint">' + (quiet ? 'в пределах шума' : 'шум ±' +
+        '<div class="mic faint">' + (quiet ? 'в пределах погрешности' : 'погрешность ±' +
           n(p.noise_kg_per_month, 1)) + '</div></div>';
     };
     var line = '';
     if (f && f.verdict === 'ok') {
-      line = '<div class="cap note">До ' + n(f.target_pct) + '% жира при нынешнем темпе — ещё ' +
+      line = '<div class="cap note">До ' + n(f.target_pct) + ' % жира при таком темпе — ещё ' +
         'около <b>' + months(f.months) + '</b>.</div>' +
-        '<div class="mic note">Оценка по последним двум замерам, без учёта замедления. ' +
-        'Каждый новый замер её пересчитывает.</div>';
+        '<div class="mic note">Считаю по двум последним замерам, без поправки на замедление. ' +
+        'Новый замер уточнит срок.</div>';
     } else if (f && FORECAST_WORD[f.verdict]) {
       line = '<div class="mic note">' + esc(FORECAST_WORD[f.verdict]) + '</div>';
     }
-    return '<div class="mic note">Темп за ' + n(p.days) + ' дн.</div>' +
+    return '<div class="mic note">Темп за ' + count(p.days, 'день', 'дня', 'дней') + '</div>' +
       '<div class="bw">' + tile('Жир', p.fat_kg_per_month, 'var(--fat)') +
       tile('Безжировая', p.lean_kg_per_month, 'var(--data)') + '</div>' + line;
   }
@@ -4274,8 +4281,8 @@
         ? ' <span class="num g">(' + signed(last.smi - prev.smi, 1) + ')</span>' : '');
     if (!seg) {
       return smi ? '<div class="mic note" style="color:var(--text)">' + smi + '</div>' +
-        '<div class="mic">Мышцы рук и ног на рост, кг/м². Порог дефицита 7,0 — он для ' +
-        'пожилых, смотрим на динамику.</div>' : '';
+        '<div class="mic">Мышцы рук и ног относительно роста, кг/м². Порог 7,0 — для ' +
+        'пожилых, важнее, как индекс меняется.</div>' : '';
     }
     var arms = Math.abs(seg.arm_l.lean - seg.arm_r.lean) /
       Math.max(0.1, (seg.arm_l.lean + seg.arm_r.lean) / 2);
@@ -4283,8 +4290,9 @@
       Math.max(0.1, (seg.leg_l.lean + seg.leg_r.lean) / 2);
     var worst = Math.max(arms, legs);
     var verdict = worst <= SEG_EVEN
-      ? 'слева и справа ровно, разница до ' + Math.round(worst * 100) + '%'
-      : (arms >= legs ? 'руки' : 'ноги') + ' расходятся на ' + Math.round(worst * 100) + '%';
+      ? 'слева и справа ровно, разница до ' + Math.round(worst * 100) + ' %'
+      : (arms >= legs ? 'левая и правая рука' : 'левая и правая нога') + ' различаются на ' +
+        Math.round(worst * 100) + ' %';
     var moved = [];
     var cells = ['arm_l', 'trunk', 'arm_r', 'leg_l', 'leg_r'].map(function (k) {
       var d = '';
@@ -4300,19 +4308,19 @@
       return segCell(k, seg[k], d);
     }).join('');
     return '<details class="scanlist segs-wrap"><summary class="mic">' +
-      (smi ? smi + ' · ' : '') + 'Сегменты: ' + esc(verdict) + '</summary>' +
-      (last.smi != null ? '<div class="mic note">Мышцы рук и ног на рост, кг/м². Порог ' +
-        'дефицита 7,0 — он для пожилых, смотрим на динамику.</div>' : '') +
+      (smi ? smi + ' · ' : '') + 'Руки и ноги: ' + esc(verdict) + '</summary>' +
+      (last.smi != null ? '<div class="mic note">Мышцы рук и ног относительно роста, кг/м². ' +
+        'Порог 7,0 — для пожилых, важнее, как индекс меняется.</div>' : '') +
       '<div class="mic note">' + (moved.length
         ? 'С прошлого раза: ' + esc(moved.join(', ')) + '.'
         : prev && prev.segments
-          ? 'С прошлого раза сегменты не сдвинулись заметнее шума.'
-          : 'В прошлом замере сегментов не было.') + '</div>' +
-      '<div class="mic">Безжировая масса, кг · под ней жир · полоса — доля жира в сегменте</div>' +
+          ? 'С прошлого раза руки, ноги и туловище заметно не изменились.'
+          : 'В прошлом замере не было данных по частям тела.') + '</div>' +
+      '<div class="mic">Крупно — безжировая масса, кг, под ней жир. Полоса — доля жира.</div>' +
       '<div class="segs">' + cells + '</div>' +
       '<div class="mic note">Прибор меряет сопротивление тканей, а не силу: по этим числам ' +
-      'нельзя сказать, что рука слабее или что сегмент потерял мышцу. Вода и гликоген ' +
-      'считаются здесь безжировой массой.</div></details>';
+      'не скажешь, что рука слабее или потеряла мышцы. Вода и гликоген здесь тоже идут ' +
+      'в безжировую массу.</div></details>';
   }
 
   function compCard(o) {
@@ -4326,7 +4334,7 @@
         compRow('Жир', prev.body_fat_kg, last.body_fat_kg, 'кг', 1) +
         compRow('Мышцы', prev.skeletal_muscle_kg, last.skeletal_muscle_kg, 'кг', 1) +
         compRow('% жира', prev.body_fat_pct, last.body_fat_pct, '', 1) +
-        compRow('Висцеральный', prev.visceral_level, last.visceral_level, '', 0) +
+        compRow('Висцеральный жир', prev.visceral_level, last.visceral_level, '', 0) +
         '</div>';
     } else {
       body += '<div class="rows">' +
@@ -4348,13 +4356,13 @@
       if (o.lean_warning) {
         body += '<div class="attn">Из ' + signed(c.weight_kg, 1) + ' кг на безжировую массу ' +
           'пришлось ' + n(Math.abs(c.fat_free_kg), 1) + ' — больше трети. Часть может быть ' +
-          'водой; добирай белок и не бросай силовые, дефицит можно смягчить.</div>';
+          'водой. Добирай белок, не бросай силовые и подумай, не смягчить ли дефицит.</div>';
       }
     }
     body += segBlock(last, prev) + diaryBlock(o) + energyBlock(o);
     if (o.stale_days > 180) {
-      body += '<div class="attn">Замер ' + n(Math.round(o.stale_days / 30)) +
-        ' мес. назад — пора обновить. Пока цели считаются без него.</div>';
+      body += '<div class="attn">Последний замер был ' + months(o.stale_days / 30) +
+        ' назад, пора сделать новый. Пока цели считаю без него.</div>';
     }
     body += '<details class="scanlist"><summary class="mic">Замеры · ' + n(scans.length) +
       '</summary>' + scans.slice().reverse().map(function (x) {
@@ -4367,7 +4375,7 @@
     var ago = o.stale_days == null ? ''
       : o.stale_days === 0 ? ' · сегодня'
       : o.stale_days === 1 ? ' · вчера'
-      : ' · ' + n(o.stale_days) + ' дн. назад';
+      : ' · ' + count(o.stale_days, 'день', 'дня', 'дней') + ' назад';
     var head = ddmm(last.date) + ago + (last.device ? ' · ' + esc(last.device) : '');
     return '<section class="card comp" style="margin-top:var(--s-3)">' +
       '<div class="comp-head"><div><div class="cap">Состав тела</div><div class="mic">' + head +
@@ -4394,10 +4402,10 @@
         '<div class="mic">' + (d ? 'было ' + n(a) + ' · ' + signed(d) : 'без изменений') + '</div></div>';
     };
     var formula = p.base === 'energy'
-      ? n(p.tdee_kcal) + ' расход по замерам × ' + n(p.target_factor, 2) + ' ' +
+      ? 'расход ' + n(p.tdee_kcal) + ' × ' + n(p.target_factor, 2) + ' на ' +
         (TARGET_WORD[cur.target] || '')
-      : n(p.bmr_kcal) + ' обмен × ' + n(p.activity_factor, 3) + ' активность × ' +
-        n(p.target_factor, 2) + ' ' + (TARGET_WORD[cur.target] || '');
+      : 'обмен ' + n(p.bmr_kcal) + ' × активность ' + n(p.activity_factor, 3) + ' × ' +
+        n(p.target_factor, 2) + ' на ' + (TARGET_WORD[cur.target] || '');
     return '<section class="card just" style="margin-top:var(--s-3)" id="propcard">' +
       '<div class="ttl">Цели по замеру</div>' +
       '<div class="mic" style="margin-top:4px">' + esc(formula) + '</div>' +
@@ -4410,9 +4418,9 @@
         cell('Углеводы', cur.carb_g, nw.carb_g, 'г') +
       '</div>' +
       (p.changed
-        ? '<div class="mic" style="margin-top:var(--s-3)">Прошедшие дни недели останутся ' +
-          'посчитанными по старой цели.</div>' +
-          '<button class="primary" data-applygoal="1">Применить цели</button>' +
+        ? '<div class="mic" style="margin-top:var(--s-3)">Прошедшие дни этой недели останутся ' +
+          'со старой целью.</div>' +
+          '<button class="primary" data-applygoal="1">Поставить эти цели</button>' +
           '<div class="opts" style="margin-top:var(--s-2)"><button data-propclose="1" ' +
           'style="border-color:var(--surface-3);background:var(--surface-2)">Не сейчас</button></div>'
         : '<div class="mic" style="margin-top:var(--s-3)">Цели уже совпадают с замером.</div>' +
@@ -4482,14 +4490,15 @@
       var l = Number(String(scanValue(sc, 'fat_free_kg')).replace(',', '.'));
       var sum = Math.round((f + l) * 10) / 10;
       lines.push(bad.indexOf('weight_kg') > -1 && Math.abs(w - sum) > 0.3
-        ? 'Вес не равен жир + безжировая: ' + n(w, 1) + ' ≠ ' + n(f, 1) + ' + ' + n(l, 1) + '.'
+        ? 'Вес не сходится: ' + n(w, 1) + ' ≠ ' + n(f, 1) + ' жира + ' + n(l, 1) +
+          ' безжировой массы.'
         : 'Отмеченные числа не сходятся с остальными — сверь с бланком.');
     }
     if (c.foreign) lines.push('Похоже, бланк не твой: рост, пол, возраст или вес не сходятся ' +
                               'с прошлыми данными.');
     if (c.date_ambiguous) lines.push('Дату на бланке можно прочитать двумя способами — проверь её.');
-    if (c.date_problem === 'unread') lines.push('Дату на бланке не разобрал — поставил ' +
-      'сегодняшнюю. Замер был в другой день — поправь дату.');
+    if (c.date_problem === 'unread') lines.push('Дату на бланке не разобрал и поставил ' +
+      'сегодняшнюю. Если замер был в другой день, поправь.');
     if (c.date_problem === 'old') lines.push('Замеру больше двух лет — точно этот?');
     if (c.date_problem === 'future') lines.push('Дата замера в будущем — поправь дату.');
     if (!lines.length) return '';
@@ -4558,15 +4567,15 @@
         n(s.inbody_score) + '</b> из 100</div>';
     }
     if (s.segments) {
-      out += '<details class="scanlist"><summary class="mic">Сегменты · сходятся с ' +
-        'безжировой</summary><div class="segs">' +
+      out += '<details class="scanlist"><summary class="mic">Руки, ноги, туловище · сходятся ' +
+        'с безжировой массой</summary><div class="segs">' +
         ['arm_l', 'trunk', 'arm_r', 'leg_l', 'leg_r'].map(function (k) {
           return segCell(k, s.segments[k], '');
         }).join('') + '</div></details>';
     } else if (c.dropped_segments) {
-      out += '<div class="mic note" style="color:var(--alert);line-height:1.5">Сегментный ' +
-        'анализ не сошёлся с безжировой массой — сохраню без него. На цели он не влияет; ' +
-        'нужен — пересними бланк целиком, при свете.</div>';
+      out += '<div class="mic note" style="color:var(--alert);line-height:1.5">Данные по рукам ' +
+        'и ногам не сходятся с безжировой массой, сохраню без них. На цели они не влияют. ' +
+        'Если нужны, пересними бланк целиком при хорошем свете.</div>';
     }
     return out;
   }
@@ -4775,19 +4784,19 @@
         n(p.protein_g) + ' · Ж ' + n(p.fat_g) + ' · У ' + n(p.carb_g) + '</div>' +
       (c.atwater_warning
         ? '<div class="mic" style="color:var(--alert);margin-top:6px;line-height:1.5">' +
-          'Белки, жиры и углеводы не сходятся с калориями — проверь цифры на упаковке, ' +
-          'возможно снимок прочитан неточно.</div>'
+          'Белки, жиры и углеводы не сходятся с калориями — проверь цифры на упаковке: ' +
+          'возможно, я неточно прочитал снимок.</div>'
         : '') +
       (c.hint
         ? '<div class="mic" style="color:var(--alert);margin-top:6px">' +
           'Не разобрал вес. Напиши число или нажми кнопку.</div>'
         : '') +
       '<div class="ttl" style="margin-top:var(--s-3);font-size:var(--f-body-s)">' +
-        'Сколько съел?</div>' +
+        'Сколько было?</div>' +
       (buttons ? '<div class="opts">' + buttons + '</div>' : '') +
       '<div class="composer" style="margin-top:var(--s-3)">' +
         '<input id="grams" type="number" inputmode="numeric" min="1" max="5000" ' +
-          'placeholder="граммами, напр. 250" ' +
+          'placeholder="в граммах, например 250" ' +
           'style="flex-grow:1;background:none;border:0;color:var(--text);' +
           'font:inherit;outline:none;min-width:0">' +
         '<button data-grams="1" aria-label="Записать">' +
@@ -4820,7 +4829,7 @@
         '</div>' +
         '<div class="composer" style="margin-top:var(--s-3)">' +
           '<input id="grams" type="number" inputmode="numeric" min="1" max="5000" ' +
-            'placeholder="или граммами, напр. 250" ' +
+            'placeholder="или в граммах, например 250" ' +
             'style="flex-grow:1;background:none;border:0;color:var(--text);' +
             'font:inherit;outline:none;min-width:0">' +
           '<button data-grams="1" aria-label="Записать">' +
@@ -4896,7 +4905,7 @@
               ? 'Порция ' + n(res.unit_weight_g) + ' г — пиши «' + res.name + '».'
               : 'В день не записан — дальше пиши «' + res.name + ' 120 г».'));
     } else if (res.kind === 'stats') {
-      toast('Похоже на вопрос, а не на еду. Записывать не стал — цифры сверху свежие.');
+      toast('Похоже на вопрос, а не на еду, так что ничего не записал. Цифры наверху уже свежие.');
     } else {
       toast(res.message || 'Не понял, что записать.', true);
     }
@@ -4970,7 +4979,7 @@
       /* Текст НЕ теряем: пропавшая фраза — это непоставленная запись, а
          полнота записей и есть главная дыра проекта (§4.0). */
       state.text = text;
-      toast(e.message + ' Текст сохранён.', true);
+      toast(e.message + ' Текст остался в поле.', true);
       renderDay();
     }).then(function () { state.sending = false; });
   }
@@ -5445,9 +5454,9 @@
     }
     if (b.dataset.scandel) {
       var sid = b.dataset.scandel;
-      return ask('Удалить этот замер? Вес в ленте останется.', function () {
+      return ask('Удалить этот замер InBody? Вес в списке взвешиваний останется.', function () {
         send('/api/body-scans/' + sid, { method: 'DELETE' })
-          .then(function () { toast('Замер удалён.'); renderTotals(); })
+          .then(function () { toast('Удалил замер InBody.'); renderTotals(); })
           .catch(function (err) { toast(err.message, true); });
       });
     }
@@ -5477,26 +5486,26 @@
     var pick = e.target.closest('.pick');
     if (!pick || pick.getAttribute('aria-disabled') === 'true') return;
     if (pick.dataset.target) {
-      return patch('/api/settings/goal', { target: pick.dataset.target }, 'Режим изменён.');
+      return patch('/api/settings/goal', { target: pick.dataset.target }, 'Сохранил.');
     }
     if (pick.dataset.hero) {
-      return patch('/api/settings/prefs', { hero: pick.dataset.hero }, 'Вид панели изменён.');
+      return patch('/api/settings/prefs', { hero: pick.dataset.hero }, 'Сохранил.');
     }
     if (pick.dataset.card) {
-      return patch('/api/settings/prefs', { card_macros: pick.dataset.card }, 'Карточка изменена.');
+      return patch('/api/settings/prefs', { card_macros: pick.dataset.card }, 'Сохранил.');
     }
     if (pick.dataset.foot) {
-      return patch('/api/settings/prefs', { foot_third: pick.dataset.foot }, 'Подвал изменён.');
+      return patch('/api/settings/prefs', { foot_third: pick.dataset.foot }, 'Сохранил.');
     }
     if (pick.dataset.mic) {
       return patch('/api/settings/prefs',
-        { mic_first: pick.dataset.mic === 'true' }, 'Ввод изменён.');
+        { mic_first: pick.dataset.mic === 'true' }, 'Сохранил.');
     }
     if (pick.dataset.bmr) {
-      return patch('/api/settings/prefs', { bmr_source: pick.dataset.bmr }, 'Источник обмена изменён.');
+      return patch('/api/settings/prefs', { bmr_source: pick.dataset.bmr }, 'Сохранил.');
     }
     if (pick.dataset.activity) {
-      return patch('/api/settings/prefs', { activity: pick.dataset.activity }, 'Активность изменена.');
+      return patch('/api/settings/prefs', { activity: pick.dataset.activity }, 'Сохранил.');
     }
     if (pick.dataset.ailimit) return saveLimit(pick);
     if (pick.dataset.fatgoal != null) {
@@ -5509,17 +5518,17 @@
       });
       return patch('/api/settings/prefs',
         { target_fat_pct: pick.dataset.fatgoal === '' ? null : Number(pick.dataset.fatgoal) },
-        'Цель по проценту жира изменена.', true);
+        'Сохранил.', true);
     }
     if (pick.dataset.daystart) {
       state.lastDay = null;   // границы дня сменились — старый день показывать нельзя
       return patch('/api/settings/prefs',
-        { day_start: Number(pick.dataset.daystart) }, 'Граница суток изменена.');
+        { day_start: Number(pick.dataset.daystart) }, 'Сохранил.');
     }
     if (pick.dataset.defperiod) {
       state.period = null;
       return patch('/api/settings/prefs',
-        { period: Number(pick.dataset.defperiod) }, 'Период изменён.');
+        { period: Number(pick.dataset.defperiod) }, 'Сохранил.');
     }
     if (pick.dataset.group == null) return;
     state.cat.dup = state.cat.dup || {};
@@ -5570,16 +5579,17 @@
     /* Необратимо: проигравшие строки каталога исчезают. Показываем, сколько
        позиций истории переедет — соглашаться вслепую на необратимое нельзя. */
     var affects = g.affects || 0;
-    ask('Слить ' + losers.length + ' запис' + (losers.length === 1 ? 'ь' : 'и') +
-        ' в выбранную?' + (affects ? ' Затронет ' + affects + ' позиц' +
-        (affects === 1 ? 'ию' : 'ий') + ' истории.' : '') + ' Отменить будет нельзя.',
+    ask('Объединить ' + count(losers.length, 'продукт', 'продукта', 'продуктов') +
+        ' с выбранным?' + (affects ? ' Это затронет ' +
+        count(affects, 'позицию', 'позиции', 'позиций') + ' в записях.' : '') +
+        ' Отменить будет нельзя.',
       function () {
         busy('Объединяю…');
         send('/api/products/merge', {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ winner_id: chosen, loser_ids: losers })
         }).then(function (r) {
-          toast('Объединил. Записей перенесено: ' + r.items_repointed + '.');
+          toast('Объединил, перенёс ' + count(r.items_repointed, 'позицию', 'позиции', 'позиций') + '.');
           state.cat.dup = null;
           renderCatalog();
         }).catch(function (e) { toast(e.message, true); renderCatalog(); });

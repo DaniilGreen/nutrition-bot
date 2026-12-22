@@ -295,7 +295,7 @@ async def clarify(
     draft = request.app.state.drafts.take(token, _uid(user))
     if draft is None:
         # Один код на «нет такого» и «чужой»: различать их — подсказывать перебор.
-        raise bad_request("draft_gone", "Уточнение устарело. Запиши приём заново.")
+        raise bad_request("draft_gone", "Уточнение устарело. Запиши ещё раз.")
 
     if draft.kind == "label":
         # FR-27: ответ — вес порции, а не имя. Плотность уже прочитана с
@@ -733,7 +733,7 @@ async def delete_meal(
 ) -> dict[str, Any]:
     deleted = await assistant.delete_meal(user, meal_id)
     if deleted is None or getattr(deleted, "meal", None) is None:
-        raise not_found("meal_not_found", "Приём не найден.")
+        raise not_found("meal_not_found", "Запись не найдена.")
     stats = await assistant.today(user)
     return {"deleted": True, "undo": _to_trash(deleted.meal, None),
             "totals": remaining_json(stats.remaining)}
@@ -1206,7 +1206,7 @@ async def repeat(
         user, meal_id, day_offset=_day_offset(request.query_params.get("days_ago"))
     )
     if result is None:
-        raise not_found("meal_not_found", "Приём не найден — возможно, его удалили.")
+        raise not_found("meal_not_found", "Запись не найдена — возможно, её удалили.")
     return idem.remember(logged_json(result, user.timezone))
 
 
