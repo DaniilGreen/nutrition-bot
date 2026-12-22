@@ -36,6 +36,8 @@ class Draft:
     # на уточнение, он мог пролистать на другой день — и запись уехала бы не туда.
     day_offset: int = 0
     created_at: float = field(default_factory=time.monotonic)
+    # D-109: снимок карточки — привяжется к приёму, когда тот запишется. Клиенту знать не нужно.
+    photo_id: int | None = None
 
 
 class DraftStore:
@@ -44,7 +46,7 @@ class DraftStore:
 
     def put(
         self, user_id: int, payload: Any, item_index: int, raw_input: str,
-        kind: str = "variant", day_offset: int = 0,
+        kind: str = "variant", day_offset: int = 0, photo_id: int | None = None,
     ) -> str:
         self._sweep()
         if len(self._items) >= MAX_DRAFTS:
@@ -53,7 +55,9 @@ class DraftStore:
             oldest = min(self._items, key=lambda k: self._items[k].created_at)
             del self._items[oldest]
         token = secrets.token_urlsafe(16)
-        self._items[token] = Draft(user_id, payload, item_index, raw_input, kind, day_offset)
+        self._items[token] = Draft(
+            user_id, payload, item_index, raw_input, kind, day_offset, photo_id=photo_id
+        )
         return token
 
     def peek(self, token: str, user_id: int) -> Draft | None:

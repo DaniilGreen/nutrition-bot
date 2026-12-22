@@ -9,6 +9,7 @@ from app.application.dto import ParsedItem, ParsedMessage, PlateReading
 from app.application.entities import (
     Meal,
     MealItem,
+    MealPhoto,
     Product,
     Recipe,
     RecipeItem,
@@ -538,6 +539,63 @@ class InMemoryMealRepo:
         item.macros = macros
         meal.totals = sum_macros(i.macros for i in meal.items)
         return meal
+
+
+class InMemoryPhotoRepo:
+    """Снимки (D-109). `meals` — чтобы удаление приёма осиротило снимок, как `SET NULL`."""
+
+    def __init__(self, meals: InMemoryMealRepo | None = None) -> None:
+        self.rows: dict[int, MealPhoto] = {}
+        self._seq = 0
+        self._meals = meals
+
+    def _live(self, p: MealPhoto) -> MealPhoto:
+        if p.meal_id is not None and self._meals is not None and not any(
+            m.id == p.meal_id for m in self._meals._meals
+        ):
+            p.meal_id = None
+        return p
+
+    async def add(self, photo: MealPhoto) -> MealPhoto:
+        self._seq += 1
+        photo = replace(photo, id=self._seq, created_at=photo.created_at or datetime.now(UTC))
+        self.rows[self._seq] = photo
+        return photo
+
+    async def get(self, photo_id):
+        p = self.rows.get(photo_id)
+        return self._live(p) if p else None
+
+    async def link(self, photo_id, meal_id):
+        self.rows[photo_id].meal_id = meal_id
+
+    async def by_meals(self, user_id, meal_ids):
+        return [p for p in map(self._live, self.rows.values())
+                if p.user_id == user_id and p.meal_id in set(meal_ids)]
+
+    async def orphans(self, before, limit):
+        return [p for p in map(self._live, self.rows.values())
+                if p.meal_id is None and p.created_at < before][:limit]
+
+    async def path_used(self, path, but):
+        return any(i != but and path in (p.path, p.thumb_path) for i, p in self.rows.items())
+
+    async def delete(self, photo_id):
+        self.rows.pop(photo_id, None)
+
+
+class MemoryMedia:
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
+
+    def write(self, path, data):
+        self.files[path] = data
+
+    def read(self, path):
+        return self.files.get(path)
+
+    def remove(self, path):
+        self.files.pop(path, None)
 
 
 class InMemoryBodyScanRepo:

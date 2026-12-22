@@ -14,6 +14,7 @@ from app.application.body_scans import BodyScanService
 from app.application.coach import Coach, CoachPort
 from app.application.meal_service import MealService
 from app.application.period import PeriodService
+from app.application.photos import PhotoService
 from app.application.ports import NluPort, SttPort, VisionPort
 from app.application.stats_service import StatsService
 from app.application.weight_service import WeightService
@@ -24,11 +25,13 @@ from app.infrastructure.db.repositories import (
     SqlBodyScanRepo,
     SqlBugRepo,
     SqlMealRepo,
+    SqlPhotoRepo,
     SqlProductRepo,
     SqlSpendRepo,
     SqlUserRepo,
     SqlWeightRepo,
 )
+from app.infrastructure.media import DiskMedia
 
 
 def _anthropic(settings: Settings, *, max_retries: int) -> object | None:
@@ -246,6 +249,10 @@ class Container:
         return BodyScanService(
             SqlBodyScanRepo(session), users, SqlWeightRepo(session), stats, self.clock
         )
+
+    def photos_for(self, session: AsyncSession) -> PhotoService:
+        """Снимки у приёмов (D-109)."""
+        return PhotoService(SqlPhotoRepo(session), DiskMedia(self.settings.media_dir), self.clock)
 
     def period_for(self, session: AsyncSession) -> PeriodService:
         """Новые «Итоги» (D-108): итог периода и «Проверь записи»."""

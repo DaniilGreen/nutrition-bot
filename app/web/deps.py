@@ -17,6 +17,7 @@ from app.application.assistant import Assistant
 from app.application.body_scans import BodyScanService
 from app.application.entities import User
 from app.application.period import PeriodService
+from app.application.photos import PhotoService
 from app.container import Container
 from app.web.auth import InitDataError, verify_init_data
 from app.web.errors import ApiError, forbidden, unauthorized
@@ -63,6 +64,13 @@ async def get_period(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> PeriodService:
     return container.period_for(session)
+
+
+async def get_photos(
+    container: Annotated[Container, Depends(get_container)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PhotoService:
+    return container.photos_for(session)
 
 
 async def get_body_scans(
@@ -119,3 +127,4 @@ CurrentUser = Annotated[User, Depends(current_user)]
 CurrentAssistant = Annotated[Assistant, Depends(get_assistant)]
 CurrentScans = Annotated[BodyScanService, Depends(get_body_scans)]
 CurrentPeriod = Annotated[PeriodService, Depends(get_period)]
+CurrentPhotos = Annotated[PhotoService, Depends(get_photos)]

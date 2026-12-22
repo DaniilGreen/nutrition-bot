@@ -248,6 +248,28 @@ class ClosedDayORM(Base):
     )
 
 
+class MealPhotoORM(Base):
+    """Снимок у приёма (D-109). Приём удалён — строка осиротела и уйдёт с файлом при чистке."""
+
+    __tablename__ = "meal_photos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    meal_id: Mapped[int | None] = mapped_column(
+        ForeignKey("meals.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    kind: Mapped[str] = mapped_column(String(8))
+    sha256: Mapped[str] = mapped_column(String(64))
+    path: Mapped[str] = mapped_column(String(200))
+    thumb_path: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    size: Mapped[int] = mapped_column(Integer)
+    tg_file_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    tg_unique_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class CheckMarkORM(Base):
     """Ответ на находку «Проверь записи» (D-108): ok — «всё верно», fixed — поправлено."""
 

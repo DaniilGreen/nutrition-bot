@@ -28,6 +28,7 @@ services:
     volumes:
       - ./app:/app/app
       - ./migrations:/app/migrations
+      - ./media:/app/media   # D-109: снимки у приёмов; в git нет, ночной restic малинки — есть
 
   api:
     build: .
@@ -43,6 +44,7 @@ services:
       - ./app:/app/app
       - ./migrations:/app/migrations
       - ./web:/app/web
+      - ./media:/app/media
 
 volumes:
   pgdata:

@@ -343,8 +343,11 @@ def _summary_json(s: Summary) -> dict[str, Any]:
     }
 
 
-def check_json(c: Check, tz: str, start_h: int = 0) -> dict[str, Any]:
+def check_json(
+    c: Check, tz: str, start_h: int = 0, photos: dict[int, list[int]] | None = None
+) -> dict[str, Any]:
     at = c.at.astimezone(ZoneInfo(tz)) if c.at else None
+    shots = (photos or {}).get(c.meal_id) or []
     return {
         "key": c.key, "kind": c.kind, "meal_id": c.meal_id, "item_id": c.item_id,
         "title": c.title, "detail": c.detail, "delta_kcal": c.delta_kcal,
@@ -352,6 +355,7 @@ def check_json(c: Check, tz: str, start_h: int = 0) -> dict[str, Any]:
         "at": at.isoformat() if at else None,
         # День человека (с началом суток): запись в 01:30 — ещё вчера, туда и «Открыть день».
         "day": local_date(c.at, tz, start_h).isoformat() if c.at else None,
+        "photo": shots[0] if shots else None,   # D-109: сверить находку с самим снимком
     }
 
 
@@ -377,7 +381,9 @@ def contributors(r: PeriodReport) -> list[dict[str, Any]]:
     return [{"key": k, "share": round(v, 3), "word": word(k, v), **extra} for k, v, extra in rows]
 
 
-def period_json(r: PeriodReport, tz: str, start_h: int = 0) -> dict[str, Any]:
+def period_json(
+    r: PeriodReport, tz: str, start_h: int = 0, photos: dict[int, list[int]] | None = None
+) -> dict[str, Any]:
     s = r.now
     return {
         "days": r.days, "goal_kcal": r.goal_kcal, "goal_protein": r.goal_protein,
@@ -401,6 +407,6 @@ def period_json(r: PeriodReport, tz: str, start_h: int = 0) -> dict[str, Any]:
         "checks": {
             "count": len(r.checks),
             "kcal": round(sum(abs(c.delta_kcal or 0) for c in r.checks)),
-            "top": [check_json(c, tz, start_h) for c in r.checks[:3]],
+            "top": [check_json(c, tz, start_h, photos) for c in r.checks[:3]],
         },
     }

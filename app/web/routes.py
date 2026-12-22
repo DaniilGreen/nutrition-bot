@@ -21,7 +21,7 @@ from urllib.parse import unquote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Header, Path, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.assistant import Assistant
@@ -77,6 +77,7 @@ from app.domain.zones import zones_json
 from app.web.deps import (
     CurrentAssistant,
     CurrentPeriod,
+    CurrentPhotos,
     CurrentScans,
     CurrentUser,
     current_user,
@@ -141,7 +142,8 @@ async def me(user: CurrentUser, assistant: CurrentAssistant) -> dict[str, Any]:
 
 @router.get("/day")
 async def day(
-    user: CurrentUser, assistant: CurrentAssistant, scans: CurrentScans, days_ago: int = 0
+    user: CurrentUser, assistant: CurrentAssistant, scans: CurrentScans, photos: CurrentPhotos,
+    days_ago: int = 0,
 ) -> dict[str, Any]:
     """Экран «День»: панель остатка сверху и лента приёмов (§6.2, §7.2).
 
@@ -152,6 +154,7 @@ async def day(
         raise bad_request("bad_days_ago", "День вне диапазона.")
     remaining, view = await assistant.day_card(user, days_ago)
     where = {mid: i for i, s in enumerate(view.sessions) for mid in s.meal_ids}
+    shots = await photos.by_meals(user, [m.id for m in view.meals if m.id])
     goal = await assistant.current_goal(user)
     # Вес нужен ради «г/кг» под белком (§6.2): именно в этих единицах цель
     # ставит нутрициолог, и именно они не устаревают при изменении массы.
@@ -164,7 +167,9 @@ async def day(
         "goal": goal_json(goal),
         "totals": remaining_json(remaining, await assistant.zones(user, remaining.goal)),
         "meals": [
-            {**meal_json(m, user.timezone), "session": where.get(m.id)} for m in view.meals
+            {**meal_json(m, user.timezone), "session": where.get(m.id),
+             "photos": shots.get(m.id or 0, [])}   # D-109: превью снимка в ленте
+            for m in view.meals
         ],
         # FR-47, MA-INV-79: приёмы пищи — группы записей подряд; поля выше не тронуты.
         "session_gap_min": int(GAP.total_seconds() // 60),
@@ -272,7 +277,8 @@ async def log_quick(
 
 @router.post("/meals/clarify")
 async def clarify(
-    body: dict[str, Any], user: CurrentUser, assistant: CurrentAssistant, request: Request
+    body: dict[str, Any], user: CurrentUser, assistant: CurrentAssistant, request: Request,
+    photos: CurrentPhotos,
 ) -> dict[str, Any]:
     """Ответ на уточнение: клиент присылает только draft_id и свой выбор."""
     token = str(body.get("draft_id") or "")
@@ -300,7 +306,7 @@ async def clarify(
             # спрашиваем ещё раз. Иначе непонятый ответ стоил бы фотографии.
             token = request.app.state.drafts.put(
                 _uid(user), draft.payload, draft.item_index, draft.raw_input, "label",
-                draft.day_offset,
+                draft.day_offset, photo_id=draft.photo_id,
             )
             return _label_json(draft.payload, draft.item_index, token, hint=True)
         item.grams = grams
@@ -309,6 +315,8 @@ async def clarify(
             user, draft.payload, raw_input=draft.raw_input, input_type="label",
             day_offset=draft.day_offset,
         )
+        if isinstance(result, MealLogged):   # D-109: снимок этикетки — к записанному приёму
+            await photos.link(user, draft.photo_id, result.meal.id)
     elif draft.kind == "portion":
         # Не хватало веса. Ответ — это вес, а не имя: дописываем его к позиции
         # и продолжаем запись. Пропустить это через resolve_clarification
@@ -402,7 +410,7 @@ async def log_label(
 @router.post("/meals/photo")
 async def log_photo(
     request: Request, user: CurrentUser, assistant: CurrentAssistant, idem: CurrentIdem,
-    scans: CurrentScans,
+    scans: CurrentScans, photos: CurrentPhotos,
 ) -> dict[str, Any]:
     """FR-34: снимок → этикетка (как `/meals/label`) или карточка блюда (§6.22).
 
@@ -431,14 +439,19 @@ async def log_photo(
         ) from exc
     drafts = request.app.state.drafts
     if isinstance(result, LabelRead):
-        token = drafts.put(_uid(user), result.draft, result.item_index, "этикетка", "label", offset)
+        shot = await photos.keep(user, image, "label")
+        token = drafts.put(_uid(user), result.draft, result.item_index, "этикетка", "label", offset,
+                           photo_id=shot)
         out = _label_json(result.draft, result.item_index, token, atwater=result.atwater_warning)
     elif isinstance(result, PlateRead):
-        token = drafts.put(_uid(user), result.reading, 0, "фото", "photo", offset)
+        shot = await photos.keep(user, image, "plate")
+        token = drafts.put(_uid(user), result.reading, 0, "фото", "photo", offset, photo_id=shot)
         out = _plate_json(result, token)
     elif isinstance(result, BodyScanRead):
-        out = await _scan_draft(request, user, scans, result)
+        out = await _scan_draft(request, user, scans, result)   # бланк не приём: не храним
     else:
+        if isinstance(result, MealLogged):   # FR-38: меню записано сразу — и снимок к нему
+            await photos.keep(user, image, "menu", meal_id=result.meal.id)
         out = _result_json(result, user, request, raw_input="фото")
     return idem.remember(out)
 
@@ -446,7 +459,7 @@ async def log_photo(
 @router.post("/meals/photo/commit")
 async def commit_photo(
     body: dict[str, Any], user: CurrentUser, assistant: CurrentAssistant, request: Request,
-    idem: CurrentIdem,
+    idem: CurrentIdem, photos: CurrentPhotos,
 ) -> dict[str, Any]:
     """FR-34: «Записать» на карточке блюда. Клиент шлёт только индексы и граммы
     (MA-INV-43); имена и вопросы — из черновика."""
@@ -496,6 +509,8 @@ async def commit_photo(
         # Разбор упал — запись не состоялась; карточка должна пережить повтор.
         drafts.restore(token, taken)
         raise
+    if isinstance(result, MealLogged):
+        await photos.link(user, taken.photo_id, result.meal.id)
     out = _result_json(result, user, request, raw_input=said, day_offset=draft.day_offset)
     return idem.remember(out)
 
@@ -1055,7 +1070,9 @@ async def contributions(
 
 
 @router.get("/stats/period")
-async def period(user: CurrentUser, svc: CurrentPeriod, days: int = 30) -> dict[str, Any]:
+async def period(
+    user: CurrentUser, svc: CurrentPeriod, photos: CurrentPhotos, days: int = 30
+) -> dict[str, Any]:
     """Новые «Итоги» одним запросом (D-108, MA-INV-91): итог периода против поддержания зон,
     весы против дневника, прошлый период, категории, слагаемые, «Проверь записи».
 
@@ -1065,15 +1082,18 @@ async def period(user: CurrentUser, svc: CurrentPeriod, days: int = 30) -> dict[
     r = await svc.report(user, days)
     if r is None:
         raise not_found("no_goal", "Сначала нужна цель.")
-    return period_json(r, user.timezone, day_start(user.ui_prefs))
+    shots = await photos.by_meals(user, [c.meal_id for c in r.checks[:3]])
+    return period_json(r, user.timezone, day_start(user.ui_prefs), shots)
 
 
 @router.get("/checks")
-async def checks(user: CurrentUser, svc: CurrentPeriod) -> dict[str, Any]:
+async def checks(user: CurrentUser, svc: CurrentPeriod, photos: CurrentPhotos) -> dict[str, Any]:
     """«Проверь записи» (D-108): находки правил за 30 дней, без отвеченных."""
     found = await svc.checks(user)
+    shots = await photos.by_meals(user, [c.meal_id for c in found])
+    start_h = day_start(user.ui_prefs)
     return {
-        "items": [check_json(c, user.timezone, day_start(user.ui_prefs)) for c in found],
+        "items": [check_json(c, user.timezone, start_h, shots) for c in found],
         "kcal": round(sum(abs(c.delta_kcal or 0) for c in found)),
     }
 
@@ -1100,6 +1120,22 @@ async def check_fix(
     meal = await assistant.get_meal(user, done.meal_id)
     return {"key": key, "verdict": "fixed", "grams": done.fix_grams,
             "meal": meal_json(meal, user.timezone) if meal else None}
+
+
+@router.get("/photos/{photo_id}")
+async def photo(
+    photo_id: int, user: CurrentUser, photos: CurrentPhotos, size: str = "full"
+) -> Response:
+    """Снимок приёма владельцу (D-109). Чужой и несуществующий — один 404: не подсказываем
+    перебор. Снимок по id не меняется — кэш навсегда, но только в своём браузере."""
+    if size not in ("thumb", "full"):
+        raise bad_request("bad_size", "Размер: thumb или full.")
+    data = await photos.file(user, photo_id, size)
+    if data is None:
+        raise not_found("photo_not_found", "Снимка нет.")
+    return Response(data, media_type="image/jpeg", headers={
+        "Cache-Control": "private, max-age=31536000, immutable",
+    })
 
 
 _CHECK_KEY = re.compile(r"(?:two_days|repeat|grams|cooking|alcohol):\d{1,10}:\d{1,10}")

@@ -38,6 +38,7 @@ from aiogram.types import (
     InputMediaPhoto,
     InputRichMessage,
     Message,
+    PhotoSize,
     ReplyKeyboardMarkup,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,6 +54,7 @@ from app.application.meal_service import (
     items_named,
     meal_fingerprint,
 )
+from app.application.photos import PhotoService
 from app.application.ports import UserRepo
 from app.application.results import (
     BodyScanRead,
@@ -1311,6 +1313,47 @@ async def on_voice(
     await _reply_message(message, result, state, app_user, assistant, raw=transcript)
 
 
+def _thumb_task(bot: Bot, sizes: list[PhotoSize] | None) -> asyncio.Task | None:
+    """D-109: превью — меньший размер, что Telegram отдаёт сам (≥ 240 px). Качается одновременно
+    с распознаванием, поэтому ответ не ждёт. Нет такого размера — превью не будет."""
+    small = next((p for p in (sizes or [])[:-1] if p.width >= 240), None)
+    if small is None:
+        return None
+    task = asyncio.ensure_future(bot.download(small))
+    # Брошенная задача не должна сыпать «exception was never retrieved» в журнал.
+    task.add_done_callback(lambda t: t.cancelled() or t.exception())
+    return task
+
+
+async def _keep_photo(
+    photos: PhotoService | None, user: User, image: bytes, kind: str, photo: PhotoSize,
+    thumb: asyncio.Task | None, meal_id: int | None = None,
+) -> int | None:
+    """Снимок — к приёму (D-109). Ни превью, ни сам снимок запись еды не ломают."""
+    if photos is None:
+        if thumb is not None:
+            thumb.cancel()
+        return None
+    small = None
+    if thumb is not None:
+        try:
+            buf = await asyncio.wait_for(thumb, timeout=5)
+            small = buf.read() if buf is not None else None
+        except Exception:  # noqa: BLE001 — превью вторично
+            logger.warning("превью снимка не скачалось")
+    return await photos.keep(
+        user, image, kind, thumb=small, meal_id=meal_id, tg_file_id=photo.file_id,
+        tg_unique_id=photo.file_unique_id,
+    )
+
+
+async def _link_photo(
+    photos: PhotoService | None, user: User, photo_id: int | None, result: object
+) -> None:
+    if photos is not None and photo_id and isinstance(result, MealLogged):
+        await photos.link(user, photo_id, result.meal.id)
+
+
 @router.message(F.photo)
 async def on_photo(
     message: Message,
@@ -1320,6 +1363,7 @@ async def on_photo(
     session: AsyncSession,
     state: FSMContext,
     scans: BodyScanService,
+    photos: PhotoService | None = None,
 ) -> None:
     """Фото = этикетка (FR-27), блюдо (FR-34) или бланк InBody (FR-36): различает vision."""
     # Новый снимок отменяет вопрос про вес этикетки и открытую карточку блюда
@@ -1339,11 +1383,14 @@ async def on_photo(
     photo = message.photo[-1]  # последний = максимальное разрешение
     buffer = await bot.download(photo)
     image = buffer.read() if buffer is not None else b""
+    thumb = _thumb_task(bot, message.photo) if photos is not None else None
     try:
         result = await assistant.read_photo(
             app_user, image, caption=message.caption or "", photo_file_id=photo.file_id
         )
     except LimitReached:
+        if thumb is not None:
+            thumb.cancel()
         await message.answer(
             "Лимит на распознавание фото в этом месяце исчерпан — опиши блюдо словами, "
             "это работает всегда."
@@ -1351,6 +1398,8 @@ async def on_photo(
         return
     await session.commit()  # расход vision уже записан своей сессией; тут — пины этикетки
     if isinstance(result, BodyScanRead):
+        if thumb is not None:
+            thumb.cancel()   # бланк не приём: его цифры уже в body_scans, снимок не храним
         scan, date_state, reason = from_reading(result.reading, app_user.timezone)
         if scan is None:
             await message.answer(SCAN_REFUSAL[reason or "no_numbers"])
@@ -1376,11 +1425,13 @@ async def on_photo(
             "weighed": result.total_g is not None, "total": result.total_g,
             "off": [],  # D-MA-20: убранные позиции — до записи, а не правкой после
             "peeled": [],  # FR-34.2: «Без вычета — уже чищено»
+            "photo_id": await _keep_photo(photos, app_user, image, "plate", photo, thumb),
         }
         await state.update_data(**data)
         await _photo_send(message, state, data, app_user)
         return
     if isinstance(result, LabelRead):
+        shot = await _keep_photo(photos, app_user, image, "label", photo, thumb)
         item = result.draft.items[result.item_index]
         cap_g = (
             _label_grams(message.caption or "", item.unit_weight_g, item.serving_g)
@@ -1393,11 +1444,14 @@ async def on_photo(
             final = await assistant.continue_meal(
                 app_user, result.draft, raw_input="этикетка", input_type="label"
             )
+            await _link_photo(photos, app_user, shot, final)
             await session.commit()
             await _reply_message(message, final, state, app_user, assistant, raw="этикетка")
             return
         await state.set_state(MealStates.awaiting_label_grams)
-        await state.update_data(draft=result.draft, item_index=result.item_index, raw="этикетка")
+        await state.update_data(
+            draft=result.draft, item_index=result.item_index, raw="этикетка", photo_id=shot
+        )
         await _rich(
             message,
             screens.label(result),  # КБЖУ/100 г таблицей + вопрос про вес порции
@@ -1405,8 +1459,11 @@ async def on_photo(
         )
     elif isinstance(result, MealLogged):
         # FR-38: скриншот меню записан сразу — тот же ответ, что у текста, с отменой.
+        await _keep_photo(photos, app_user, image, "menu", photo, thumb, meal_id=result.meal.id)
         await _reply_message(message, result, state, app_user, assistant, raw="меню")
     else:
+        if thumb is not None:
+            thumb.cancel()
         await message.answer(format_result(result))
 
 
@@ -1860,6 +1917,7 @@ async def on_photo_btn(
     assistant: Assistant,
     session: AsyncSession,
     state: FSMContext,
+    photos: PhotoService | None = None,
 ) -> None:
     """FR-34: «✖ позиция» (убрать/вернуть) и «Записать» на карточке блюда (D-MA-20)."""
     data = await state.get_data()
@@ -1925,6 +1983,7 @@ async def on_photo_btn(
             app_user, text, weighed=bool(data.get("weighed")), guessed=guessed,
             raw=said if said != text else None,
         )
+        await _link_photo(photos, app_user, data.get("photo_id"), result)   # D-109
         await session.commit()
     except BaseException:
         await state.update_data(committing=False)
@@ -1997,6 +2056,7 @@ async def on_label_grams(
     assistant: Assistant,
     session: AsyncSession,
     state: FSMContext,
+    photos: PhotoService | None = None,
 ) -> None:
     """Вес порции после этикетки: число или «вся пачка» (FR-27) → лог с точными КБЖУ."""
     data = await state.get_data()
@@ -2015,6 +2075,7 @@ async def on_label_grams(
     result = await assistant.continue_meal(
         app_user, draft, raw_input="этикетка", input_type="label"
     )
+    await _link_photo(photos, app_user, data.get("photo_id"), result)   # D-109
     await session.commit()
     await state.clear()
     await _reply_message(message, result, state, app_user, assistant, raw="этикетка")
@@ -2027,6 +2088,7 @@ async def on_label_gram_btn(
     assistant: Assistant,
     session: AsyncSession,
     state: FSMContext,
+    photos: PhotoService | None = None,
 ) -> None:
     """Пресет веса после этикетки (FR-27): «1 порция»/«вся пачка» → граммы из callback → лог."""
     data = await state.get_data()
@@ -2042,6 +2104,7 @@ async def on_label_gram_btn(
     result = await assistant.continue_meal(
         app_user, draft, raw_input="этикетка", input_type="label"
     )
+    await _link_photo(photos, app_user, data.get("photo_id"), result)   # D-109
     await session.commit()
     await state.clear()
     await _render_after_continue(

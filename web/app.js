@@ -1404,8 +1404,59 @@
       : state.daysAgo > 0
         ? '<div class="mic" style="padding:2px 0 4px">↻ — ещё раз сегодня. ' +
           'Тап по позиции — поправить.</div>' : '';
-    var body = head + '<div class="items">' + hint + items + macros + acts + '</div>';
+    var body = head + '<div class="items">' + hint + shotThumbs(m.photos) + items + macros + acts +
+      '</div>';
     return isFresh ? '<div class="fresh">' + body + '</div>' : body;
+  }
+
+  /* ── D-109: снимок у приёма. Отдаётся только по initData — <img src> заголовок не шлёт,
+     поэтому байты берём fetch'ем в blob. Ответ immutable: повторный показ — из кэша. ── */
+
+  var shotUrls = {};
+
+  function shotThumbs(ids) {
+    if (!ids || !ids.length) return '';
+    return '<div class="shots">' + ids.map(function (id) {
+      return '<button class="shot" data-shot-open="' + id + '" aria-label="Снимок целиком">' +
+        '<img data-shot="' + id + '" alt=""></button>';
+    }).join('') + '</div>';
+  }
+
+  function shotSrc(id, size, img) {
+    var key = id + ':' + size;
+    if (shotUrls[key]) { img.src = shotUrls[key]; return; }
+    if (!tg || !tg.initData) return;
+    img.setAttribute('data-loading', '1');
+    fetch('/api/photos/' + id + '?size=' + size, { headers: { 'X-Telegram-Init-Data': tg.initData } })
+      .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.blob(); })
+      .then(function (b) { shotUrls[key] = URL.createObjectURL(b); img.src = shotUrls[key]; })
+      .catch(function () {
+        var box = img.closest('.shot');
+        if (box) box.remove();   /* снимка нет (удалён, не наш) — без битой картинки */
+      });
+  }
+
+  function loadShots() {
+    Array.prototype.forEach.call(
+      document.querySelectorAll('img[data-shot]:not([src]):not([data-loading])'),
+      function (img) { shotSrc(img.dataset.shot, img.dataset.size || 'thumb', img); });
+  }
+
+  function openShot(id) {
+    var view = document.getElementById('shotview');
+    if (!view) {
+      view = document.createElement('div');
+      view.id = 'shotview';
+      view.className = 'shotview';
+      view.setAttribute('role', 'dialog');
+      view.setAttribute('aria-label', 'Снимок');
+      view.addEventListener('click', function () { view.hidden = true; view.innerHTML = ''; });
+      document.body.appendChild(view);
+    }
+    view.innerHTML = '<img data-shot="' + id + '" data-size="full" alt="Снимок приёма">' +
+      '<button class="shotclose">Закрыть</button>';
+    view.hidden = false;
+    loadShots();
   }
 
   /* ── экраны ──────────────────────────────────────────────────────────── */
@@ -2319,7 +2370,11 @@
               n(c.fix_grams) + ' г</button>'
             : '<button class="badge" data-openday="' + esc(c.day || '') + '">Открыть день</button>') +
           '<button class="badge off" data-cok="' + esc(c.key) + '">Всё верно</button></div>' : '') +
-      '</div><span class="num cap" style="white-space:nowrap">' + esc(delta) + '</span></div>';
+      '</div>' +
+      /* D-109: снимок рядом — сверить находку с тем, что было на тарелке */
+      (full && c.photo ? '<button class="shot sm" data-shot-open="' + c.photo +
+        '" aria-label="Снимок записи"><img data-shot="' + c.photo + '" alt=""></button>' : '') +
+      '<span class="num cap" style="white-space:nowrap">' + esc(delta) + '</span></div>';
   }
 
   function kiloKcal(v) { return v >= 1000 ? n(v / 1000, 1) + ' тыс. ккал' : n(v) + ' ккал'; }
@@ -4808,6 +4863,9 @@
     render();
   });
 
+  /* D-109: превью подгружаются сами, какой бы экран их ни нарисовал. */
+  new MutationObserver(loadShots).observe(root, { childList: true, subtree: true });
+
   root.addEventListener('click', function (e) {
     /* Тап по позиции раскрывает правку веса. Ловим до поиска кнопки: строка
        позиции — не кнопка, иначе она была бы вложенной в кнопку приёма. */
@@ -4845,6 +4903,8 @@
 
     var b = e.target.closest('button');
     if (!b) return;
+
+    if (b.dataset.shotOpen) return openShot(b.dataset.shotOpen);   /* D-109: снимок целиком */
 
     /* D-108: «Итоги» — переход на шаг глубже и назад, выбор дня, «Проверь записи». */
     if ('tv' in b.dataset) {

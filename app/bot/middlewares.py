@@ -85,6 +85,7 @@ class ServicesMiddleware(BaseMiddleware):
             )
             data["assistant"] = assistant
             data["scans"] = self._container.body_scans_for(session)
+            data["photos"] = self._container.photos_for(session)   # D-109: снимки у приёмов
             live.EXTRA.set({"users": users, "scans": data["scans"]})  # сборке «Сегодня» (D-80)
             data["users"] = users
             data["app_user"] = user

@@ -597,3 +597,27 @@ async def test_отметки_проверок_и_режим_поддержан�
     p = await _product(session, "test_d108_rice", "Рис отварной")
     assert await SqlProductRepo(session).names([p.id, 10**9]) == {p.id: "Рис отварной"}
     assert await SqlProductRepo(session).names([]) == {}
+
+
+async def test_снимки_у_приёма_и_сироты(session):
+    """D-109: приём удалён — снимок осиротел (SET NULL), сирота находится, общий файл виден."""
+    from app.application.entities import MealPhoto
+    from app.infrastructure.db.repositories import SqlPhotoRepo
+
+    u = await _user(session, 900041)
+    p = await _product(session, "test_d109_soup", "Суп")
+    meal = await _meal(session, u, p, 300)
+    repo = SqlPhotoRepo(session)
+    shot = MealPhoto(user_id=u.id, kind="plate", sha256="a" * 64, path=f"{u.id}/x/a.jpg", size=3,
+                     thumb_path=f"{u.id}/x/a.t.jpg")
+    a = await repo.add(shot)
+    b = await repo.add(replace(shot, kind="menu"))
+    await repo.link(a.id, meal.id)
+    assert [x.id for x in await repo.by_meals(u.id, [meal.id])] == [a.id]
+    assert await repo.path_used(f"{u.id}/x/a.t.jpg", but=a.id) is True   # превью у второй строки
+    await repo.delete(b.id)
+    assert await repo.path_used(f"{u.id}/x/a.jpg", but=a.id) is False
+    await SqlMealRepo(session).delete(u.id, meal.id)
+    later = datetime.now(UTC) + timedelta(minutes=1)
+    orphans = await repo.orphans(later, 10)
+    assert a.id in [x.id for x in orphans] and (await repo.get(a.id)).meal_id is None

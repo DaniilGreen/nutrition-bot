@@ -113,3 +113,20 @@ class WeightLog:
     measured_at: datetime
     weight_kg: float
     id: int | None = None
+
+
+@dataclass
+class MealPhoto:
+    """Снимок у приёма (D-109): блюдо, этикетка или меню. Файлы — в MEDIA_DIR, тут пути."""
+
+    user_id: int
+    kind: str                # plate | label | menu
+    sha256: str
+    path: str                # ‹user›/‹ГГГГ-ММ›/‹sha›.jpg — от корня MEDIA_DIR
+    size: int
+    thumb_path: str | None = None
+    meal_id: int | None = None
+    tg_file_id: str | None = None
+    tg_unique_id: str | None = None
+    created_at: datetime | None = None
+    id: int | None = None

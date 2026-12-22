@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     # кнопка меню осталась бы с зафиксированным вручную URL, и отпечаток статики
     # в неё не попадал бы — то есть защита от кэша работала бы вполсилы.
     miniapp_url: str = "https://nutrition-calorie.greenjola.win"
+    # D-109: снимки у приёмов. В compose — том ./media; в git папки нет (репозиторий публичный).
+    media_dir: str = "/app/media"
 
     # NFR-6, D-41: разбор, фото и ассистент — на OpenAI или Claude. По умолчанию openai: пока
     # владелец не переключил, не меняется ничего. Голос — всегда Whisper (у Claude его нет).

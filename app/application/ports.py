@@ -14,6 +14,7 @@ from app.application.dto import ParsedItem, ParsedMessage, PlateReading, ScanRea
 from app.application.entities import (
     Meal,
     MealItem,
+    MealPhoto,
     Product,
     Recipe,
     StatedUse,
@@ -368,6 +369,38 @@ class BodyScanRepo(Protocol):
     async def list_for(self, user_id: int) -> list[BodyScan]:
         """Все замеры человека, старые первыми."""
         ...
+
+
+class PhotoRepo(Protocol):
+    """Снимки у приёмов (D-109)."""
+
+    async def add(self, photo: MealPhoto) -> MealPhoto: ...
+
+    async def get(self, photo_id: int) -> MealPhoto | None: ...
+
+    async def link(self, photo_id: int, meal_id: int) -> None: ...
+
+    async def by_meals(self, user_id: int, meal_ids: Sequence[int]) -> list[MealPhoto]: ...
+
+    async def orphans(self, before: datetime, limit: int) -> list[MealPhoto]:
+        """Без приёма и старше `before`: брошенная карточка или удалённый приём."""
+        ...
+
+    async def path_used(self, path: str, but: int) -> bool:
+        """Файл нужен ещё какой-то строке, кроме `but` (тот же снимок дважды)."""
+        ...
+
+    async def delete(self, photo_id: int) -> None: ...
+
+
+class MediaStore(Protocol):
+    """Файлы снимков. Пути — от корня хранилища, наружу не выходят."""
+
+    def write(self, path: str, data: bytes) -> None: ...
+
+    def read(self, path: str) -> bytes | None: ...
+
+    def remove(self, path: str) -> None: ...
 
 
 class SpendRepo(Protocol):

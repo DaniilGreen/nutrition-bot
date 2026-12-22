@@ -708,3 +708,17 @@ button.tot-part{cursor:pointer}
 /* потолок строк «имя — число» на широком окне (web/responsive.md, пятая поломка) */
 .tot-check,.tot-sel,.tot-cmp,.tot-weight .composer,.tot-weight #wrows{max-width:560px}
 .tot-check[aria-busy]{opacity:.6}
+/* ── D-109: снимок у приёма ─────────────────────────────────────────────── */
+.shots{display:flex;gap:var(--s-2);padding:4px 0 6px}
+.shot{flex:none;width:96px;height:72px;padding:0;border:0;border-radius:var(--r-field);
+  overflow:hidden;background:var(--surface-2);cursor:pointer}
+.shot.sm{width:44px;height:44px}
+.shot img{display:block;width:100%;height:100%;object-fit:cover}
+.shot img:not([src]){visibility:hidden}
+.shotview{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.92);display:flex;
+  flex-direction:column;align-items:center;justify-content:center;gap:var(--s-3);
+  padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px)}
+.shotview[hidden]{display:none}
+.shotview img{max-width:min(100%,900px);max-height:80vh;object-fit:contain;border-radius:var(--r-field)}
+.shotclose{background:var(--surface-2);color:var(--text);border:0;border-radius:999px;
+  min-height:44px;padding:0 var(--s-4);font:inherit;cursor:pointer}

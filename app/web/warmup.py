@@ -51,7 +51,8 @@ async def _warm_one(container: Any) -> int:
             )
             assistant, _ = container.assistant_for(session)
             await settings(user, assistant, request, session)  # type: ignore[arg-type]
-            await day(user, assistant, container.body_scans_for(session), 0)
+            await day(user, assistant, container.body_scans_for(session),
+                      container.photos_for(session), 0)
         await session.rollback()
         return len(people)
 

@@ -1,6 +1,7 @@
 """Реализация портов на SQLAlchemy. Маппинг ORM <-> доменные dataclass'ы."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import case, delete, func, select, update
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.application.entities import (
     Meal,
     MealItem,
+    MealPhoto,
     Product,
     Recipe,
     RecipeItem,
@@ -30,6 +32,7 @@ from app.infrastructure.db.models import (
     LlmSpendORM,
     MealItemORM,
     MealORM,
+    MealPhotoORM,
     ProductORM,
     RecipeItemORM,
     UserGoalORM,
@@ -937,6 +940,71 @@ def _scan_to_domain(o: BodyScanORM) -> BodyScan:
         id=o.id, user_id=o.user_id,
         **{c: getattr(o, c) for c in _SCAN_COLUMNS}, **segments,
     )
+
+
+def _photo(o: MealPhotoORM) -> MealPhoto:
+    return MealPhoto(
+        user_id=o.user_id, kind=o.kind, sha256=o.sha256, path=o.path, size=o.size,
+        thumb_path=o.thumb_path, meal_id=o.meal_id, tg_file_id=o.tg_file_id,
+        tg_unique_id=o.tg_unique_id, created_at=o.created_at, id=o.id,
+    )
+
+
+class SqlPhotoRepo:
+    """Снимки у приёмов (D-109)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def add(self, photo: MealPhoto) -> MealPhoto:
+        orm = MealPhotoORM(
+            user_id=photo.user_id, meal_id=photo.meal_id, kind=photo.kind, sha256=photo.sha256,
+            path=photo.path, thumb_path=photo.thumb_path, size=photo.size,
+            tg_file_id=photo.tg_file_id, tg_unique_id=photo.tg_unique_id,
+        )
+        self._s.add(orm)
+        await self._s.flush()
+        await self._s.refresh(orm)
+        return _photo(orm)
+
+    async def get(self, photo_id: int) -> MealPhoto | None:
+        orm = await self._s.get(MealPhotoORM, photo_id)
+        return _photo(orm) if orm is not None else None
+
+    async def link(self, photo_id: int, meal_id: int) -> None:
+        await self._s.execute(
+            update(MealPhotoORM).where(MealPhotoORM.id == photo_id).values(meal_id=meal_id)
+        )
+
+    async def by_meals(self, user_id: int, meal_ids: Sequence[int]) -> list[MealPhoto]:
+        if not meal_ids:
+            return []
+        res = await self._s.execute(
+            select(MealPhotoORM)
+            .where(MealPhotoORM.user_id == user_id, MealPhotoORM.meal_id.in_(list(meal_ids)))
+            .order_by(MealPhotoORM.id)
+        )
+        return [_photo(o) for o in res.scalars().all()]
+
+    async def orphans(self, before: datetime, limit: int) -> list[MealPhoto]:
+        res = await self._s.execute(
+            select(MealPhotoORM)
+            .where(MealPhotoORM.meal_id.is_(None), MealPhotoORM.created_at < before)
+            .order_by(MealPhotoORM.id).limit(limit)
+        )
+        return [_photo(o) for o in res.scalars().all()]
+
+    async def path_used(self, path: str, but: int) -> bool:
+        res = await self._s.execute(
+            select(func.count()).select_from(MealPhotoORM).where(
+                (MealPhotoORM.path == path) | (MealPhotoORM.thumb_path == path),
+                MealPhotoORM.id != but,
+            )
+        )
+        return bool(res.scalar_one())
+
+    async def delete(self, photo_id: int) -> None:
+        await self._s.execute(delete(MealPhotoORM).where(MealPhotoORM.id == photo_id))
 
 
 class SqlBodyScanRepo:

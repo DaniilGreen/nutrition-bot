@@ -18,10 +18,12 @@ from tests.fakes import (
     InMemoryBodyScanRepo,
     InMemoryBugRepo,
     InMemoryMealRepo,
+    InMemoryPhotoRepo,
     InMemoryProductRepo,
     InMemorySpendRepo,
     InMemoryUserRepo,
     InMemoryWeightRepo,
+    MemoryMedia,
     StubNlu,
 )
 from tests.initdata_fixtures import TOKEN
@@ -79,6 +81,8 @@ class FakeContainer:
     coach_port: object = None
     spend: object = None
     scans: InMemoryBodyScanRepo = field(default_factory=InMemoryBodyScanRepo)
+    photos: object = None   # InMemoryPhotoRepo — создаётся при первом запросе, видит приёмы
+    media: MemoryMedia = field(default_factory=MemoryMedia)
 
     def body_scans_for(self, session):
         from app.application.body_scans import BodyScanService
@@ -109,6 +113,13 @@ class FakeContainer:
             self.weights,
             self.products,
         )
+
+    def photos_for(self, session):
+        from app.application.photos import PhotoService
+
+        if self.photos is None:
+            self.photos = InMemoryPhotoRepo(self.meals)
+        return PhotoService(self.photos, self.media)
 
     def period_for(self, session):
         from app.application.period import PeriodService

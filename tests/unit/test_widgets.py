@@ -891,6 +891,7 @@ def _container(
         db=SimpleNamespace(session_factory=factory),
         assistant_for=lambda s: (assistant or FakeAssistant([]), Users()),
         body_scans_for=lambda s: None,
+        photos_for=lambda s: None,   # D-109: снимки у приёмов
         settings=SimpleNamespace(default_timezone=TZ),
     )
 
