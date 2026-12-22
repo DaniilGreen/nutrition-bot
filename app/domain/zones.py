@@ -6,6 +6,8 @@
   scan   — свежий замер: обмен × активность;
   goal   — нет замеров: цель / TARGET_FACTORS[цель] — та же формула, что вывела цель из профиля.
 Профиль онбординга (пол, рост, возраст) не хранится, поэтому без замера другого пути нет.
+С D-107 к замеру добавлен тренд весов (`domain.maintenance`): trend — по весам, blend — смесь
+замера и весов; `diverged` — источники разошлись больше чем на 2σ, взяты весы.
 
 Вокруг поддержания коридор ±100 ккал (решение владельца 22.12.2026): день в нём вес не меняет.
 Ниже — жиросжигание (дефицит), выше — набор (профицит).
@@ -32,7 +34,7 @@ Tone = Literal["ok", "warn", "over"]
 BAND = 100  # полуширина коридора поддержания, ккал (владелец: «плюс-минус 100 калорий»)
 NAMES = {"cut": "жиросжигание", "maintain": "поддержание", "bulk": "набор"}
 OF = {"cut": "жиросжигания", "maintain": "поддержания", "bulk": "набора"}  # «зона …»
-SOURCES = ("energy", "scan", "goal")
+SOURCES = ("energy", "scan", "goal", "trend", "blend")
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +44,7 @@ class Zones:
     bulk_above: float   # выше — набор
     target: str         # cut | maintain | bulk
     source: str = "goal"
+    diverged: bool = False  # D-107: замер и весы разошлись, взяты весы
 
     def zone(self, kcal: float) -> Zone:
         if kcal < self.cut_below:
@@ -71,7 +74,7 @@ def from_goal(goal_kcal: float, target: str | None) -> float:
 
 def zones(
     goal_kcal: float, target: str | None, maintain_kcal: float | None = None,
-    source: str = "goal",
+    source: str = "goal", diverged: bool = False,
 ) -> Zones | None:
     """Зоны для цели. `maintain_kcal` — поддержание от приложения; нет — из цели.
     None — цели нет."""
@@ -81,7 +84,8 @@ def zones(
     if maintain_kcal is None or maintain_kcal <= 0:
         maintain_kcal, source = from_goal(goal_kcal, t), "goal"
     m = round(maintain_kcal)
-    return Zones(m, m - BAND, m + BAND, t, source if source in SOURCES else "goal")
+    ok = source in SOURCES
+    return Zones(m, m - BAND, m + BAND, t, source if ok else "goal", diverged and ok)
 
 
 def week_tone(z: Zones | None, w: WeekBalance) -> Tone | None:
@@ -97,7 +101,8 @@ def zones_json(z: Zones | None) -> dict[str, object] | None:
     if z is None:
         return None
     return {"maintain_kcal": z.maintain_kcal, "cut_below": z.cut_below,
-            "bulk_above": z.bulk_above, "target": z.target, "source": z.source}
+            "bulk_above": z.bulk_above, "target": z.target, "source": z.source,
+            "diverged": z.diverged}
 
 
 def demo() -> None:
@@ -124,6 +129,8 @@ def demo() -> None:
     # Неизвестная цель — как поддержание; нет цели — нет зон; кривой источник — goal.
     assert zones(2000, None) == zones(2000, "maintain") and zones(0, "cut") is None
     assert zones(2000, "cut", 2500, "??").source == "goal"  # type: ignore[union-attr]
+    tr = zones(2095, "cut", 2216, "trend", True)
+    assert tr is not None and (tr.cut_below, tr.bulk_above, tr.diverged) == (2116, 2316, True)
     # Неделя — тем же правилом по среднему дню: 2114 при цели 2095 — жиросжигание.
     from types import SimpleNamespace as W
     wk = W(counted_days=1, average_kcal=2114, week_goal_kcal=2095)

@@ -992,6 +992,9 @@ async def reconcile_weight(
         "gap_kcal_per_day": r.gap_kcal_per_day,
         "verdict": r.verdict,
         "agrees": r.agrees,
+        # D-107: то же поддержание, что у зон, и что вышло бы по дневнику.
+        "maintenance_kcal": r.maintenance_kcal,
+        "diary_delta_kg": r.diary_delta_kg,
     }
 
 

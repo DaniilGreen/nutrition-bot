@@ -35,6 +35,9 @@ class Reconciliation:
     # Сколько калорий в день объясняет изменение веса сверх записанного.
     gap_kcal_per_day: float
     verdict: str  # enough_data_agree | enough_data_gap | not_enough_data | no_weight
+    # D-107: сколько вес изменился бы по дневнику при том же поддержании, что у зон.
+    diary_delta_kg: float = 0.0
+    maintenance_kcal: float = 0.0
 
     @property
     def agrees(self) -> bool:
@@ -52,17 +55,18 @@ def reconcile(
 ) -> Reconciliation:
     """Сопоставить записанное с изменением веса.
 
-    `maintenance_kcal` — сколько человек тратит в день по своей цели. Точного
-    расхода мы не знаем и не пытаемся вычислять: цель — это то, от чего человек
-    сам отталкивается, и сравнение с ней честнее выдуманной формулы.
+    `maintenance_kcal` — поддержание, то же число, на котором стоят зоны дня (D-107): замер
+    InBody, тренд весов или их смесь. До D-107 сюда шла цель, а цель на похудении — это
+    поддержание минус дефицит: дневник «худел» на 15 % быстрее весов при честных записях.
     """
     per_day = logged_kcal_total / days_with_records if days_with_records else 0.0
+    m = maintenance_kcal
 
     if weight_start_kg is None or weight_end_kg is None:
-        return Reconciliation(days, per_day, 0.0, 0.0, "no_weight")
+        return Reconciliation(days, per_day, 0.0, 0.0, "no_weight", maintenance_kcal=m)
     if days < MIN_DAYS or days_with_records < MIN_DAYS // 2:
         return Reconciliation(days, per_day, weight_end_kg - weight_start_kg, 0.0,
-                              "not_enough_data")
+                              "not_enough_data", maintenance_kcal=m)
 
     delta = weight_end_kg - weight_start_kg
     if abs(delta) < NOISE_KG:
@@ -81,6 +85,8 @@ def reconcile(
         weight_delta_kg=round(delta, 1),
         gap_kcal_per_day=round(gap, 1),
         verdict="enough_data_gap" if significant else "enough_data_agree",
+        diary_delta_kg=round((per_day - m) * days / KCAL_PER_KG, 1),
+        maintenance_kcal=m,
     )
 
 
@@ -100,7 +106,14 @@ def demo() -> None:
         days=30, logged_kcal_total=2200 * 30, days_with_records=30,
         weight_start_kg=90.0, weight_end_kg=90.1, maintenance_kcal=2200,
     )
-    assert ok.agrees, ok
+    assert ok.agrees and ok.diary_delta_kg == 0.0, ok
+
+    # Владелец 22.12.2026: 2182 на полных днях, поддержание по весам 2216, весы −0,8 кг.
+    own = reconcile(
+        days=30, logged_kcal_total=2182 * 26, days_with_records=26,
+        weight_start_kg=87.0, weight_end_kg=86.2, maintenance_kcal=2216,
+    )
+    assert own.agrees and own.diary_delta_kg == -0.1, own
 
     # Короткое окно вывода не даёт: вес там про воду, а не про еду.
     short = reconcile(

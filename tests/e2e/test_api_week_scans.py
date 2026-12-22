@@ -270,7 +270,8 @@ async def test_темп_и_срок_в_итогах(client, fake_container):
     async with client as c:
         uid = await _login(c)
         await _cut_goal(fake_container, uid)
-        for days_ago, w, f, ffm in ((34, 93.4, 22.8, 70.6), (0, 91.6, 20.9, 70.7)):
+        # Вчера, а не сегодня: «сегодня 08:00» до 08:00 по Москве — замер в будущем.
+        for days_ago, w, f, ffm in ((35, 93.4, 22.8, 70.6), (1, 91.6, 20.9, 70.7)):
             d = await _scan_card(c, fake_container, replace(
                 BLANK, date_text=(datetime.now(UTC) - timedelta(days=days_ago))
                 .strftime("%m.%d.%Y 08:00"), weight_kg=w, body_fat_kg=f, fat_free_kg=ffm,

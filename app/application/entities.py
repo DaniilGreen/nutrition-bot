@@ -25,6 +25,7 @@ class User:
     ui_prefs: dict = field(default_factory=dict)  # оформление, §6.5
     created_at: datetime | None = None  # с какого дня считать «N из 7» (§6.23)
     scan_nudged_at: datetime | None = None  # когда напоминали о замере (§6.24)
+    maint_mode: str | None = None  # D-107: blend | trend — гистерезис поддержания
 
 
 @dataclass

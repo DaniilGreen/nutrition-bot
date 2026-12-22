@@ -17,6 +17,7 @@ from app.application.ports import BodyScanRepo, UserRepo, WeightRepo
 from app.application.stats_service import StatsService, _require_id
 from app.clock import Clock, utcnow
 from app.domain import energy
+from app.domain import maintenance as maint
 from app.domain.body_scan import (
     EXTRA_FIELDS,
     LEAN_SHARE_WARN,
@@ -315,10 +316,23 @@ class BodyScanService:
             d_lean_kg=last.fat_free_kg - first.fat_free_kg,
         )
 
-    async def maintenance(self, user: User) -> tuple[float, str] | None:
-        """Поддержание для зон дня (D-106) и его источник: `energy` — реальный расход, когда
-        его можно предлагать (погрешность ≤ 250); `scan` — обмен свежего замера × активность.
-        None — свежего замера нет: зоны возьмут поддержание из цели (`zones.from_goal`)."""
+    async def maintenance(self, user: User) -> maint.Maintenance | None:
+        """Поддержание для зон дня (D-106, D-107): замер InBody и тренд весов по правилу
+        `maint.choose`. Замер — реальный расход (`energy`, погрешность ≤ 250) или обмен свежего
+        замера × активность (`scan`); тренд — дневник и весы за 28 дней. None — ни замера, ни
+        тренда: зоны возьмут поддержание из цели (`zones.from_goal`).
+
+        Состояние гистерезиса пишется в `users.maint_mode` только при смене. Путь чтения
+        бота коммитит не везде — потерянная запись пересчитается следующим заходом."""
+        body = await self._body(user)
+        trend = await self.trend(user)
+        m = maint.choose(body, trend, user.maint_mode)
+        if m is not None and m.mode is not None and m.mode != user.maint_mode:
+            await self._users.set_maint_mode(_require_id(user), m.mode)
+            user.maint_mode = m.mode
+        return m
+
+    async def _body(self, user: User) -> maint.Estimate | None:
         scans = await self._scans.list_for(_require_id(user))
         if not scans:
             return None
@@ -327,9 +341,31 @@ class BodyScanService:
             return None
         spend = await self._spend(user, scans)
         if spend is not None and spend.proposable and spend.tdee_kcal:
-            return float(spend.tdee_kcal), "energy"
+            return maint.body_estimate(spend.tdee_kcal, "energy", spend.error_kcal)
         bmr, _ = self._bmr_pair(user, last, await self._latest_weight(user, last))
-        return float(round(bmr * ACTIVITY_FACTORS[sanitize(user.ui_prefs)["activity"]])), "scan"
+        return maint.body_estimate(
+            bmr * ACTIVITY_FACTORS[sanitize(user.ui_prefs)["activity"]], "scan"
+        )
+
+    async def trend(self, user: User) -> maint.Trend:
+        """Тренд весов (D-107): взвешивания за 42 дня по сегодня, дневник — полные дни
+        (≥ половины цели) за 42 дня до вчера: сегодняшний день ещё не дописан."""
+        zone, start_h = user.timezone, day_start(user.ui_prefs)
+        today = local_date(self._clock(), zone, start_h)
+        first = today - timedelta(days=maint.TREND_DAYS)
+        days = [first + timedelta(days=i) for i in range(maint.TREND_DAYS)]
+        logs = await self._weights.history(_require_id(user), 200)
+        points = [
+            ((local_date(log.measured_at, zone, start_h) - first).days, log.weight_kg)
+            for log in logs
+            if 20 <= log.weight_kg <= 400 and local_date(log.measured_at, zone, start_h) >= first
+        ]
+        eaten = await self._stats.kcal_by_day(user, days[0], days[-1])
+        goals = await self._stats.goals_by_day(user, days)
+        full = [k for d, k in eaten.items() if k >= energy.FULL_DAY_SHARE * goals.get(d, 0)]
+        return maint.weight_trend(
+            points, intake_kcal=sum(full) / len(full) if full else 0.0, full_days=len(full)
+        )
 
     async def proposal(
         self, user: User, spend: energy.Expenditure | None = None

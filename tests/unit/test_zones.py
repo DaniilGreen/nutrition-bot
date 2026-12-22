@@ -147,10 +147,12 @@ async def test_поддержание_лучший_источник() -> None:
     first = replace(SCAN, measured_at=SCAN.measured_at - timedelta(days=77),
                     body_fat_kg=22.1, fat_free_kg=72.0)
     m = await _service([first, SCAN], now, 2125).maintenance(user)
-    assert m is not None and m[1] == "energy" and 2390 <= m[0] <= 2420, m
+    assert m is not None and m.source == "energy" and 2390 <= m.kcal <= 2420, m
+    assert m.calibrating, "весов нет — тренд копит взвешивания"
     # Один свежий замер — обмен по InBody (Каннингем от БЖМ 72) × 1.375.
     one = await _service([SCAN], now, 2125).maintenance(user)
-    assert one == (round((370 + 21.6 * 72.0) * 1.375), "scan"), one
+    assert one is not None and (one.kcal, one.source) == (
+        round((370 + 21.6 * 72.0) * 1.375), "scan"), one
     # Замер старше 180 дней и без замеров — None: поддержание возьмут из цели.
     old = replace(SCAN, measured_at=now - timedelta(days=200))
     assert await _service([old], now, 2125).maintenance(user) is None
@@ -161,13 +163,66 @@ async def test_ассистент_берёт_поддержание_у_заме�
     """AC-322: Assistant.zones — один вход; нет сервиса замеров — поддержание из цели."""
     from app.application.assistant import Assistant
 
-    a = Assistant(*[None] * 5, scans=SimpleNamespace(
-        maintenance=AsyncMock(return_value=(2740.0, "energy"))))
+    from app.domain import maintenance as maint
+
+    m = maint.choose(maint.body_estimate(2740, "energy", 170), None, None)
+    a = Assistant(*[None] * 5, scans=SimpleNamespace(maintenance=AsyncMock(return_value=m)))
     z = await a.zones(_user(), CUT)
     assert z is not None and (z.cut_below, z.bulk_above, z.source) == (2640, 2840, "energy")
     b = Assistant(*[None] * 5)
     g = await b.zones(_user(), CUT)
     assert g is not None and g.source == "goal" and g.maintain_kcal == round(2095 / 0.85)
+
+
+def _weighed(service: BodyScanService, now: datetime, kgs: list[tuple[int, float]]) -> None:
+    from app.application.entities import WeightLog
+
+    for days_ago, kg in kgs:
+        service._weights._logs.append(  # noqa: SLF001
+            WeightLog(user_id=1, measured_at=now - timedelta(days=days_ago), weight_kg=kg))
+
+
+async def test_поддержание_по_весам_и_гистерезис() -> None:
+    """AC-324 (D-107): весы и InBody сходятся — смесь; разошлись больше 2σ — весы и пометка,
+    режим запомнен; назад к смеси — только при разрыве меньше 1,5σ; весов мало — «калибруется»."""
+    now = datetime(2026, 12, 22, 3, 0, tzinfo=UTC)
+    user = _user()
+    first = replace(SCAN, measured_at=SCAN.measured_at - timedelta(days=77),
+                    body_fat_kg=22.1, fat_free_kg=72.0)
+    # Вес стоит при дневнике 2125 → по весам 2125 ± 187 (шум весов), InBody 2410 ± 170:
+    # разрыв 285 < 2σ (505).
+    flat = [(d, 86.0) for d in (1, 4, 8, 12, 16, 20, 24)]
+    s = _service([first, SCAN], now, 2125)
+    _weighed(s, now, flat)
+    m = await s.maintenance(user)
+    assert m is not None and m.source == "blend" and not m.diverged, m
+    assert 2125 < m.kcal < 2410 and user.maint_mode == "blend"
+    # Вес растёт 0,3 кг/нед при том же дневнике → по весам ~1794, разрыв 616 > 2σ: весы.
+    up = [(d, 86.0 + 0.043 * (24 - d)) for d in (1, 4, 8, 12, 16, 20, 24)]
+    s = _service([first, SCAN], now, 2125)
+    _weighed(s, now, up)
+    d = await s.maintenance(user)
+    assert d is not None and d.source == "trend" and d.diverged and 1780 <= d.kcal <= 1810, d
+    assert user.maint_mode == "trend"
+    z = zones(2095, "cut", d.kcal, d.source, d.diverged)
+    assert z is not None and zones_json_ok(z)
+    # Весов мало — замер и «калибруется», режим не трогаем.
+    s = _service([first, SCAN], now, 2125)
+    _weighed(s, now, flat[:3])
+    c = await s.maintenance(user)
+    assert c is not None and c.calibrating and c.source == "energy" and user.maint_mode == "trend"
+    # Замера нет — одни весы.
+    s = _service([], now, 2125)
+    _weighed(s, now, flat)
+    t = await s.maintenance(user)
+    assert t is not None and t.source == "trend" and not t.diverged
+
+
+def zones_json_ok(z) -> bool:
+    from app.domain.zones import zones_json
+
+    j = zones_json(z)
+    return j is not None and j["diverged"] is True and j["source"] == "trend"
 
 
 def test_неделя_сверх_цели_в_зоне_не_перебор() -> None:

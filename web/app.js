@@ -1966,7 +1966,9 @@
   }
 
   var ZONE_NAME = { cut: 'жиросжигание', maintain: 'поддержание', bulk: 'набор' };
-  var ZONE_SRC = { energy: 'по реальному расходу', scan: 'по замеру InBody', goal: 'из цели' };
+  // D-107: trend — по тренду весов, blend — смесь замера InBody и весов.
+  var ZONE_SRC = { energy: 'по реальному расходу', scan: 'по замеру InBody', goal: 'из цели',
+    trend: 'по весам', blend: 'замер и весы' };
 
   function zoneLegend(z) {
     if (!z) return '<span><i style="background:var(--danger)"></i>перебор</span>';
@@ -2406,6 +2408,7 @@
     d.days.forEach(function (x) { if (x.tone) cnt[x.tone]++; });
     var src = ZONE_SRC[z.source] ? ' (' + ZONE_SRC[z.source] + ')' : '';
     var parts = ['Поддержание ' + n(z.cut_below) + '–' + n(z.bulk_above) + ' ккал' + src + '.'];
+    if (z.diverged) parts.push('Замер InBody и весы разошлись — взяты весы.');
     var tail = [];
     if (z.target === 'cut') tail.push('в зоне цели ' + cnt.ok);
     if (cnt.warn) tail.push('поддержание ' + cnt.warn);

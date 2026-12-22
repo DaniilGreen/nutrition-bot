@@ -68,6 +68,10 @@ class InMemoryUserRepo:
         if user_id in self._users:
             self._users[user_id].scan_nudged_at = at
 
+    async def set_maint_mode(self, user_id: int, mode: str) -> None:
+        if user_id in self._users:
+            self._users[user_id].maint_mode = mode
+
     async def closed_days(self, user_id: int) -> list[date]:
         return sorted(self.closed.get(user_id, set()))
 

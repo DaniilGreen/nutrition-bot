@@ -82,6 +82,10 @@ class UserRepo(Protocol):
         """Отметить, что о замере напомнили (§6.24, MA-INV-63)."""
         ...
 
+    async def set_maint_mode(self, user_id: int, mode: str) -> None:
+        """Запомнить, на чём стоит поддержание: смесь или весы (D-107, гистерезис)."""
+        ...
+
     async def closed_days(self, user_id: int) -> list[date]:
         """Дни, закрытые кнопкой «✅ всё записал» (D-57): местные даты человека."""
         ...

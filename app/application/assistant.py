@@ -83,6 +83,7 @@ from app.domain.body_scan import mismatches
 from app.domain.clarify import worth_asking_portion
 from app.domain.consensus import confidence_from_cv, median_cv
 from app.domain.duplicates import Candidate, group
+from app.domain.energy import FULL_DAY_SHARE
 from app.domain.goals import Goal, Remaining, in_goal, remaining
 from app.domain.inedible import edible_grams, edible_name
 from app.domain.menu import MenuLine
@@ -525,7 +526,7 @@ class Assistant:
         m = await self._scans.maintenance(user) if self._scans is not None else None
         if m is None:
             return day_zones(goal.daily_kcal, goal.target)
-        return day_zones(goal.daily_kcal, goal.target, m[0], m[1])
+        return day_zones(goal.daily_kcal, goal.target, m.kcal, m.source, m.diverged)
 
     async def history(self, user: User, limit: int = 10) -> History:
         meals = await self._meals.recent(user, limit)
@@ -1082,6 +1083,12 @@ class Assistant:
         """
         rows = await self._stats.last_days_macros(user, days)
         goal = await self._stats.current_goal(user)
+        z = await self.zones(user, goal)
+        # Полные дни (≥ половины цели, как у расхода и тренда весов): недописанный день
+        # занизил бы средний и «сдвинул» дневник к весам.
+        goals = await self._stats.goals_by_day(user, [d for d, _, _ in rows])
+        full = [m.kcal for d, m, _ in rows
+                if m.kcal > 0 and m.kcal >= FULL_DAY_SHARE * goals.get(d, 0)]
         trend = await self._weights.history(user, 100)
         window = [
             log
@@ -1091,11 +1098,11 @@ class Assistant:
         window.sort(key=lambda log: log.measured_at)
         return reconcile(
             days=days,
-            logged_kcal_total=sum(m.kcal for _, m, _ in rows),
-            days_with_records=sum(1 for _, _, k in rows if k > 0),
+            logged_kcal_total=sum(full),
+            days_with_records=len(full),
             weight_start_kg=window[0].weight_kg if len(window) >= 2 else None,
             weight_end_kg=window[-1].weight_kg if len(window) >= 2 else None,
-            maintenance_kcal=goal.daily_kcal,
+            maintenance_kcal=z.maintain_kcal if z is not None else goal.daily_kcal,
         )
 
     async def log_quick(
