@@ -26,6 +26,7 @@ class User:
     created_at: datetime | None = None  # с какого дня считать «N из 7» (§6.23)
     scan_nudged_at: datetime | None = None  # когда напоминали о замере (§6.24)
     maint_mode: str | None = None  # D-107: blend | trend — гистерезис поддержания
+    week_note_at: datetime | None = None  # когда ушёл вывод недели (FR-53)
 
 
 @dataclass

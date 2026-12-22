@@ -70,6 +70,10 @@ class InMemoryUserRepo:
         if user_id in self._users:
             self._users[user_id].scan_nudged_at = at
 
+    async def mark_week_note(self, user_id: int, at: datetime) -> None:
+        if user_id in self._users:
+            self._users[user_id].week_note_at = at
+
     async def set_maint_mode(self, user_id: int, mode: str) -> None:
         if user_id in self._users:
             self._users[user_id].maint_mode = mode

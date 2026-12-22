@@ -55,6 +55,7 @@ def _user_to_domain(o: UserORM) -> User:
         created_at=o.created_at,
         scan_nudged_at=o.scan_nudged_at,
         maint_mode=o.maint_mode,
+        week_note_at=o.week_note_at,
     )
 
 
@@ -181,6 +182,13 @@ class SqlUserRepo:
         if orm is None:
             return
         orm.scan_nudged_at = at
+        await self._s.flush()
+
+    async def mark_week_note(self, user_id: int, at: datetime) -> None:
+        orm = await self._s.get(UserORM, user_id)
+        if orm is None:
+            return
+        orm.week_note_at = at
         await self._s.flush()
 
     async def set_maint_mode(self, user_id: int, mode: str) -> None:

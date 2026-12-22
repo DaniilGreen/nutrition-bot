@@ -1,11 +1,11 @@
-"""Вечерние напоминания: фоновая asyncio-задача шлёт сводку дня и, раз в месяц,
-напоминание о замере состава.
+"""Вечерние напоминания: фоновая asyncio-задача шлёт сводку дня, по воскресеньям — вывод
+недели (FR-53), раз в месяц — напоминание о замере состава.
 
 Дедуп итога — по локальной дате в памяти процесса (для 2 пользователей и одного
 инстанса достаточно; при горизонтальном масштабировании вынести в Redis/БД).
-Дедуп напоминания о замере — в БД (`users.scan_nudged_at`): оно редкое, а деплой
-перезапускает бота по нескольку раз в день, и память процесса его задублировала
-бы (MA-INV-63).
+Дедуп напоминания о замере и вывода недели — в БД (`users.scan_nudged_at`,
+`week_note_at`): они редкие, а деплой перезапускает бота по нескольку раз в день, и
+память процесса их задублировала бы (MA-INV-63).
 """
 from __future__ import annotations
 
@@ -17,9 +17,13 @@ from zoneinfo import ZoneInfo
 
 from aiogram import Bot
 from aiogram.types import BufferedInputFile, InputRichMessage
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.body_scans import FRESH_DAYS
+from app.application.entities import User
 from app.bot import shots
+from app.bot.formatters import format_week_note
+from app.bot.keyboards import week_goal_keyboard
 from app.bot.ui import gather, screens
 from app.bot.widgets import evening, live
 from app.container import Container
@@ -79,6 +83,27 @@ async def _nudge(bot: Bot, container: Container, session: object, user: object) 
         await scans.mark_nudged(user)
 
 
+WEEK_HOUR = 20
+SUNDAY = 6
+
+
+async def _week_note(bot: Bot, container: Container, session: AsyncSession, user: User) -> None:
+    """Вывод недели (FR-53). Отметка — до расчёта и отправки: сбой стоит одного пропущенного
+    вывода, а не повтора каждую минуту до полуночи; остальным людям он не мешает."""
+    service = container.week_note_for(session)
+    await service.mark(user)
+    await session.commit()
+    try:
+        note = await service.build(user)
+        await session.commit()
+        if note is not None:
+            await bot.send_message(user.telegram_id, format_week_note(note), parse_mode="HTML",
+                                   reply_markup=week_goal_keyboard(note))
+    except Exception:
+        await session.rollback()
+        logger.exception("week note failed: user %s", user.id)
+
+
 async def _tick(
     bot: Bot, container: Container, hour: int, minute: int, sent: dict[int, date]
 ) -> None:
@@ -93,6 +118,11 @@ async def _tick(
             )
             if nudge_due_now:
                 await _nudge(bot, container, session, user)
+            week_due, day = reminder_due(
+                now, user.timezone, WEEK_HOUR, _local_date(user.week_note_at, user.timezone)
+            )
+            if week_due and day.weekday() == SUNDAY:
+                await _week_note(bot, container, session, user)
             due, today = reminder_due(
                 now, user.timezone, hour, sent.get(user.telegram_id), minute
             )

@@ -116,6 +116,7 @@ from app.bot.keyboards import (
     PROD_RENAME_PREFIX,
     RESTORE_PREFIX,
     SCAN_PREFIX,
+    WEEK_PREFIX,
     WIZ_CANCEL,
     activity_keyboard,
     card_meal_id,
@@ -1528,6 +1529,28 @@ async def _photo_refresh(message: Message, data: dict) -> None:
                                 _photo_widget(data))
         return
     await _safe_edit(message, _photo_text(data), _photo_kb(data))
+
+
+@router.callback_query(F.data.startswith(f"{WEEK_PREFIX}:"))
+async def on_week_goal(
+    callback: CallbackQuery, app_user: User, session: AsyncSession, container: Container
+) -> None:
+    """FR-53: «Поставить 1 900» под выводом недели."""
+    parts = (callback.data or "").split(":")
+    goal = None
+    if len(parts) == 4 and parts[1].isdecimal() and parts[2].isdecimal():
+        goal = await container.week_note_for(session).apply(
+            app_user, int(parts[1]), int(parts[2]), parts[3])
+        await session.commit()
+    await callback.answer("Готово" if goal else "Цель уже другая — кнопка устарела.")
+    if not isinstance(callback.message, Message):
+        return
+    with suppress(TelegramBadRequest):
+        await callback.message.edit_reply_markup(reply_markup=None)
+    if goal is not None:
+        await callback.message.answer(
+            f"✅ Цель: {goal.daily_kcal:g} ккал · Б {goal.protein_g:g} · "
+            f"Ж {goal.fat_g:g} · У {goal.carb_g:g}.")
 
 
 @router.callback_query(F.data.startswith(f"{SCAN_PREFIX}:"))

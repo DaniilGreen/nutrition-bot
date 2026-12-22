@@ -83,6 +83,10 @@ class UserRepo(Protocol):
         """Отметить, что о замере напомнили (§6.24, MA-INV-63)."""
         ...
 
+    async def mark_week_note(self, user_id: int, at: datetime) -> None:
+        """Отметить, что вывод недели ушёл (FR-53): в БД — деплой перезапускает бота."""
+        ...
+
     async def set_maint_mode(self, user_id: int, mode: str) -> None:
         """Запомнить, на чём стоит поддержание: смесь или весы (D-107, гистерезис)."""
         ...

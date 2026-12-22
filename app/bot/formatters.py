@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import date
 from html import escape
 from zoneinfo import ZoneInfo
 
@@ -27,9 +29,10 @@ from app.application.results import (
     WeightLogged,
     WeightTrend,
 )
-from app.bot.ui.kit import also_line
+from app.bot.ui.kit import also_line, k
 from app.domain.goals import Remaining
 from app.domain.inedible import edible_grams
+from app.domain.week_note import DAYS, OFF_GOAL, STEP, Note
 
 _LOW_CONFIDENCE = 0.6  # ниже — помечаем разбор как сомнительный
 _SPARK = "▁▂▃▄▅▆▇█"
@@ -553,3 +556,96 @@ def format_goal_proposal(p: object) -> str:
         row("Углеводы", cur.carb_g, new.carb_g, " г"),
         "Прошедшие дни недели останутся посчитанными по старой цели.",
     ])
+
+
+def _dates(a: date, b: date) -> str:
+    """«13–19.12», через границу месяца — «28.12–3.01», один день — «9.12»."""
+    if a == b:
+        return f"{a.day}.{a:%m}"
+    if a.month == b.month:
+        return f"{a.day}–{b.day}.{b:%m}"
+    return f"{a.day}.{a:%m}–{b.day}.{b:%m}"
+
+
+def _runs(days: Sequence[date]) -> str:
+    """Дни праздника подряд — одним отрезком: «9–11.12 и 15.12»."""
+    out: list[list[date]] = []
+    for d in days:
+        if out and (d - out[-1][1]).days == 1:
+            out[-1][1] = d
+        else:
+            out.append([d, d])
+    parts = [_dates(a, b) for a, b in out]
+    return " и ".join(filter(None, [", ".join(parts[:-1]), parts[-1]]))
+
+
+_WEEK_HEAD = {
+    "keep": "цель не меняй",
+    "lower": "пора снизить цель",
+    "raise": "цель можно поднять",
+    "finish": "жир дошёл до цели",
+}
+
+
+def _week_reason(note: Note) -> str:
+    f, m = note.facts, note.facts.maintenance
+    spend = ""
+    if m is not None:
+        by = "По весам и InBody" if m.source == "blend" else "По весам"
+        spend = f"{by} ты тратишь ≈ {k(round(m.kcal, -1))} ккал в день"
+    if note.reason == "fat":
+        return (f"Жир {_num(f.fat_pct or 0)}% при цели {_num(f.target_fat_pct or 0)}%. "
+                "Дефицит больше не нужен: выходи на поддержание постепенно.")
+    if note.verdict == "lower":
+        return f"{spend}. Нынешняя цель почти не даёт дефицита, вес не падает." if (
+            f.goal.target == "cut") else f"{spend}, это ниже нынешней цели."
+    if note.verdict == "raise":
+        return (f"{spend}. Вес уходит быстрее, чем задумано."
+                if f.goal.target == "cut" else f"{spend}, это выше нынешней цели.")
+    if note.reason == "few_weighins":
+        return "Про цель судить рано: взвешиваний мало."
+    over = f.kcal - f.goal.daily_kcal
+    if note.reason == "working" and f.goal.target == "cut" and over > OFF_GOAL * f.goal.daily_kcal:
+        return f"Вес идёт вниз, хотя среднее на {k(over)} ккал выше цели."
+    if note.reason == "working":
+        return {"cut": "Вес идёт вниз: цель работает.", "bulk": "Вес растёт: цель работает."}.get(
+            f.goal.target, "Вес держится: цель работает.")
+    if note.reason == "over_goal":
+        return (f"Среднее на {k(over)} ккал выше цели, "
+                "поэтому сама цель ни при чём.")
+    if note.reason == "feast" and f.feast is not None:
+        moved = "Вес не падает" if f.goal.target == "cut" else "Вес сдвинулся"
+        return (f"{moved} скорее из-за {_runs(f.feast.days)}: "
+                f"тогда вышло +{k(f.feast.surplus)} ккал к цели.")
+    if note.reason == "fresh_goal":
+        return f"Цель сменилась {f.goal_age_days} дн. назад, весу нужно три недели, чтобы ответить."
+    below = round(m.kcal - f.goal.daily_kcal, -1) if m is not None else 0
+    if f.goal.target == "cut" and below > 0:
+        return f"{spend}, цель ниже на {k(below)}. Весу нужно ещё время."
+    return f"{spend}. Посмотрим ещё неделю."
+
+
+def format_week_note(note: Note) -> str:
+    """Вывод недели (FR-53): вердикт, цифры, одна причина, одно дело."""
+    f = note.facts
+    lines = [
+        f"🧭 <b>Неделя {_dates(f.start, f.end)}: {_WEEK_HEAD[note.verdict]}</b>", "",
+        f"В день {k(f.kcal)} ккал при цели {k(f.goal.daily_kcal)}, "
+        f"белок {k(f.protein)} из {k(f.goal.protein_g)} г.",
+    ]
+    if f.weight_now is not None:
+        was = f", две недели до того {f.weight_before:.1f}" if f.weight_before else ""
+        lines.append(f"Вес {f.weight_now:.1f} кг{was}.".replace(".", ",", 1 + bool(was)))
+    lines += ["", _week_reason(note)]
+    if note.proposed is not None:
+        new = round(note.proposed.daily_kcal / STEP) * STEP
+        way = "меньше" if new < f.goal.daily_kcal else "больше"
+        lines.append(f"Цель {k(f.goal.daily_kcal)} → <b>{k(new)}</b> ккал: "
+                     f"{way} углеводов, белок и жир те же.")
+    tip = {
+        "weigh": "взвесься два раза, в одинаковых условиях.",
+        "protein": f"плюс {note.protein_gap} г белка в день.",
+        "log": f"запиши все дни, на этой вышло {f.full_days} из {DAYS}.",
+        "none": "ничего нового, продолжай так же.",
+    }[note.tip]
+    return "\n".join([*lines, "", f"<b>На неделю:</b> {tip}"])

@@ -50,6 +50,10 @@ class UserORM(Base):
     # D-107: поддержание на смеси замера и весов или на весах. Между порогами 1,5σ и 2σ решает
     # прошлое состояние — без памяти число прыгало бы от каждого взвешивания.
     maint_mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # FR-53: когда ушёл вывод недели.
+    week_note_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     goal: Mapped[UserGoalORM | None] = relationship(
         back_populates="user", uselist=False, cascade="all, delete-orphan"

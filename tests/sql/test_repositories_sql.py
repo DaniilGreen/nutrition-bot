@@ -619,7 +619,13 @@ async def test_отметки_проверок_и_режим_поддержан�
     again = await users.get_or_create(
         telegram_id=u.telegram_id, name=u.name, locale="ru", timezone=u.timezone
     )
-    assert again.maint_mode == "trend"
+    assert again.maint_mode == "trend" and again.week_note_at is None
+    at = datetime(2026, 12, 27, 13, 0, tzinfo=UTC)
+    await users.mark_week_note(u.id, at)   # FR-53: отметка переживает рестарт
+    marked = await users.get_or_create(
+        telegram_id=u.telegram_id, name=u.name, locale="ru", timezone=u.timezone
+    )
+    assert marked.week_note_at == at
     p = await _product(session, "test_d108_rice", "Рис отварной")
     assert await SqlProductRepo(session).names([p.id, 10**9]) == {p.id: "Рис отварной"}
     assert await SqlProductRepo(session).names([]) == {}

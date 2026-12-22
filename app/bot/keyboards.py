@@ -24,6 +24,7 @@ from app.assets import asset_version
 from app.config import get_settings
 from app.domain.inedible import edible_ratio, peeled_name
 from app.domain.plausibility import MAX_PORTION_G, MIN_PORTION_G
+from app.domain.week_note import STEP, Note
 
 PORTION_CALLBACK_PREFIX = "portion"
 VARIANT_CALLBACK_PREFIX = "variant"
@@ -43,6 +44,7 @@ DISH_SAVE_PREFIX = "dish_save"  # запомнить запись как блю�
 DISH_SESSION = "s"  # хвост `dish_save:<id>:s` — набором весь приём пищи записи (FR-47)
 ONBOARD_PREFIX = "onb"
 PHOTO_PREFIX = "ph"  # карточка фото: ph:off:<i> / ph:peel:<i> / ph:pick:<i|x> / ph:ok (FR-34)
+WEEK_PREFIX = "wkgoal"  # вывод недели: wkgoal:<было>:<станет>:<cut|maintain|bulk> (FR-53)
 SCAN_PREFIX = "scan"  # карточка бланка InBody: scan:save / scan:confirm / scan:apply (FR-36)
 WIZ_CANCEL = "wiz_cancel"  # «✖️ Отмена» в любом визарде (профиль/вариант) — сброс FSM
 RESTORE_PREFIX = "rst"  # «⏪ Вернуть» после удаления: rst:<токен>:<c|p|d<ГГГГММДД>> (FR-41)
@@ -735,6 +737,21 @@ def scan_keyboard(check: object) -> InlineKeyboardMarkup:
         builder.button(text=label, callback_data=f"{SCAN_PREFIX}:save")
     builder.button(text="✖️ Отмена", callback_data=WIZ_CANCEL)
     builder.adjust(1)
+    return builder.as_markup()
+
+
+def week_goal_keyboard(note: Note) -> InlineKeyboardMarkup | None:
+    """Одна кнопка и только у предложения (FR-53). В данных — цель, от которой считали: успели
+    сменить её руками — кнопка устарела."""
+    if note.proposed is None:
+        return None
+    new = round(note.proposed.daily_kcal / STEP) * STEP
+    builder = InlineKeyboardBuilder()
+    builder.button(
+        text="✅ Поставить " + f"{new:,}".replace(",", "\u202f"),
+        callback_data=(f"{WEEK_PREFIX}:{round(note.facts.goal.daily_kcal)}:{new}:"
+                       f"{note.proposed.target}"),
+    )
     return builder.as_markup()
 
 

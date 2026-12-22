@@ -17,6 +17,7 @@ from app.application.period import PeriodService
 from app.application.photos import PhotoService
 from app.application.ports import NluPort, SttPort, VisionPort
 from app.application.stats_service import StatsService
+from app.application.week_note import WeekNoteService
 from app.application.weight_service import WeightService
 from app.clock import Clock, utcnow
 from app.config import Settings
@@ -258,6 +259,11 @@ class Container:
         """Новые «Итоги» (D-108): итог периода и «Проверь записи»."""
         assistant, users = self.assistant_for(session)
         return PeriodService(assistant, users, SqlProductRepo(session), self.clock)
+
+    def week_note_for(self, session: AsyncSession) -> WeekNoteService:
+        """Вывод недели (FR-53)."""
+        assistant, users = self.assistant_for(session)
+        return WeekNoteService(assistant, users, self.body_scans_for(session), self.clock)
 
     def assistant_for(self, session: AsyncSession) -> tuple[Assistant, SqlUserRepo]:
         users = SqlUserRepo(session)
