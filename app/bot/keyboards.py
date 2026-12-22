@@ -24,7 +24,7 @@ from app.assets import asset_version
 from app.config import get_settings
 from app.domain.inedible import edible_ratio, peeled_name
 from app.domain.plausibility import MAX_PORTION_G, MIN_PORTION_G
-from app.domain.week_note import STEP, Note
+from app.domain.week_note import Note
 
 PORTION_CALLBACK_PREFIX = "portion"
 VARIANT_CALLBACK_PREFIX = "variant"
@@ -745,7 +745,7 @@ def week_goal_keyboard(note: Note) -> InlineKeyboardMarkup | None:
     сменить её руками — кнопка устарела."""
     if note.proposed is None:
         return None
-    new = round(note.proposed.daily_kcal / STEP) * STEP
+    new = round(note.proposed.daily_kcal)   # то, что реально встанет: 1 899, а не 1 900
     builder = InlineKeyboardBuilder()
     builder.button(
         text="✅ Поставить " + f"{new:,}".replace(",", "\u202f"),

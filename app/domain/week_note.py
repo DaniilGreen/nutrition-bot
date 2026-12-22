@@ -19,6 +19,8 @@ MAX_MOVE = 200          # за один раз
 MIN_DIFF = 100.0
 SIGMAS = 1.5
 FLOOR = 1200.0          # как `week.FLOOR_NO_SCAN`: ниже совет вреден для взрослого
+SLACK = 5               # цель от целых граммов расходится с круглой на пару ккал: 1900 → 1899
+MIN_WEEK_WEIGHINS = 2   # одно взвешивание за неделю — шум, а не вес
 WEIGHT_MOVES = 0.3      # кг между окнами: меньше — «вес стоит»
 OFF_GOAL = 0.05
 WINDOW_GAP_DAYS = 10.5  # между серединами «7 дней» и «двух недель до них»
@@ -136,6 +138,8 @@ def _verdict(f: Facts) -> tuple[str, str, Goal | None]:
     new = _goal(f, want, g.target) if ok else None
     if new is None:
         return "keep", _steady_reason(f), None
+    if f.weighins < MIN_WEEK_WEIGHINS:
+        return "keep", "few_weighins", None
     wait = WAIT_RAISE_DAYS if diff > 0 and g.target != "cut" else WAIT_DAYS
     if f.goal_age_days is not None and f.goal_age_days < wait:
         return "keep", "fresh_goal", None
@@ -174,7 +178,7 @@ def demo() -> None:
     assert feast([(d0, 3000, 2095)]) is None                     # один день — 905, не праздник
 
     # AC-355: неделя 13–19.12.2026.
-    own = Facts(d0, d0 + timedelta(days=6), 7, 2003, 155, cut, m(2571, 86), 86.7, 85.8, 2, party,
+    own = Facts(d0, d0 + timedelta(days=6), 6, 2003, 155, cut, m(2571, 86), 86.7, 85.8, 2, party,
                 40, 1925, 18.6, 12)
     n = decide(own)
     assert n is not None and (n.verdict, n.reason, n.tip, n.protein_gap, n.proposed) == (
@@ -187,6 +191,11 @@ def demo() -> None:
     assert low is not None and low.verdict == "lower" and low.proposed is not None, low
     assert abs(low.proposed.daily_kcal - 1900) <= 4, low.proposed
     assert (low.proposed.protein_g, low.proposed.fat_g, low.proposed.target) == (164, 71, "cut")
+
+    # AC-363: одно взвешивание за неделю — не предлагаем, просим взвеситься.
+    one = decide(replace(flat, weighins=1))
+    assert one is not None and (one.verdict, one.reason, one.tip, one.proposed) == (
+        "keep", "few_weighins", "weigh", None), one
 
     # AC-357: любая из причин оставляет цель.
     for f, why in (
@@ -241,7 +250,7 @@ def demo() -> None:
     assert decide(replace(own, full_days=3)) is None
     six = decide(replace(own, full_days=6, protein=160))
     assert six is not None and six.tip == "log"
-    assert decide(replace(own, protein=160)).tip == "none"  # type: ignore[union-attr]
+    assert decide(replace(own, full_days=7, protein=160)).tip == "none"  # type: ignore[union-attr]
     print("week_note: ок")
 
 

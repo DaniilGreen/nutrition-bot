@@ -1535,7 +1535,7 @@ async def _photo_refresh(message: Message, data: dict) -> None:
 async def on_week_goal(
     callback: CallbackQuery, app_user: User, session: AsyncSession, container: Container
 ) -> None:
-    """FR-53: «Поставить 1 900» под выводом недели."""
+    """FR-53: «Поставить 1 899» под выводом недели."""
     parts = (callback.data or "").split(":")
     goal = None
     if len(parts) == 4 and parts[1].isdecimal() and parts[2].isdecimal():

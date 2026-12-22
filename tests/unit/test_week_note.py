@@ -114,11 +114,14 @@ async def test_снизить_цель_текст_и_кнопка() -> None:
     assert text.startswith("🧭 Неделя 13–19.12: пора снизить цель")
     assert "В день 2 090 ккал при цели 2 095, белок 164 из 164 г." in text
     assert "Вес 86,5 кг, две недели до того 86,5." in text
-    assert "Цель 2 095 → 1 900 ккал: меньше углеводов" in text
+    assert "Цель 2 095 → 1 899 ккал: меньше углеводов" in text
     assert text.endswith("На неделю: ничего нового, продолжай так же.")
     button = week_goal_keyboard(note).inline_keyboard[0][0]  # type: ignore[union-attr]
-    assert button.text == "✅ Поставить 1\u202f900"
-    assert button.callback_data == "wkgoal:2095:1900:cut"
+    assert button.text == "✅ Поставить 1\u202f899"   # 1900 в целых граммах — 1899
+    assert button.callback_data == "wkgoal:2095:1899:cut"
+    # число на кнопке — то, что встанет после нажатия
+    assert await _press(w, user, button.callback_data) == "Готово"
+    assert (await w.users.get_goal(user.id)).daily_kcal == 1899  # type: ignore[union-attr]
 
 
 async def test_праздник_оставляет_цель_без_кнопки() -> None:
@@ -158,6 +161,23 @@ async def test_правка_цели_на_пару_ккал_не_смена() ->
         (SUN - timedelta(days=2), 2095.0, "manual")]
     facts = await w.week_note_for(None).facts(user)
     assert facts is not None and facts.goal_age_days == 60
+    # AC-363: единственная запись истории — с неё цель и действует
+    w.users.history[user.id] = [(SUN - timedelta(days=3), 2095.0, "manual")]
+    facts = await w.week_note_for(None).facts(user)
+    assert facts is not None and facts.goal_age_days == 3
+
+
+async def test_одно_взвешивание_за_неделю_цель_не_предлагаем() -> None:
+    """AC-363: всё за снижение, но за 7 дней на весах были раз — просим взвеситься."""
+    w = World()
+    user = await w.person()
+    week_ago = SUN - timedelta(days=7)
+    w.weights._logs = [x for x in w.weights._logs  # noqa: SLF001
+                       if x.measured_at <= week_ago or x.measured_at >= SUN - timedelta(days=1)]
+    note = await w.week_note_for(None).build(user)
+    assert note is not None and note.facts.weighins == 1
+    assert (note.verdict, note.reason, note.tip) == ("keep", "few_weighins", "weigh"), note
+    assert week_goal_keyboard(note) is None
 
 
 async def test_одно_сообщение_в_воскресенье() -> None:
@@ -211,7 +231,7 @@ async def test_кнопка_ставит_цель_один_раз() -> None:
     """AC-361: белок и жир те же, источник `week`; повтор и чужие числа цель не трогают."""
     w = World()
     user = await w.person()
-    assert await _press(w, user, "wkgoal:2095:1900:cut") == "Готово"
+    assert await _press(w, user, "wkgoal:2095:1899:cut") == "Готово"
     goal = await w.users.get_goal(user.id)
     assert goal is not None and abs(goal.daily_kcal - 1900) <= 4
     assert (goal.protein_g, goal.fat_g, goal.target) == (164, 71, "cut")
@@ -224,3 +244,6 @@ async def test_кнопка_ставит_цель_один_раз() -> None:
     assert await _press(w, user, f"wkgoal:{was}:2100:maintain") == "Готово"
     after = await w.users.get_goal(user.id)
     assert after is not None and after.target == "maintain"
+    # пол 1200 в целых граммах выходит 1198 — такая кнопка тоже наша
+    w.users._goals[user.id] = Goal(1398, 101, 50, 136, "cut")  # noqa: SLF001
+    assert await _press(w, user, "wkgoal:1398:1198:cut") == "Готово"

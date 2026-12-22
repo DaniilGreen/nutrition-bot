@@ -86,11 +86,13 @@ class WeekNoteService:
         return _mean(recent), _mean(older), len(recent)
 
     async def _goal_age(self, user: User) -> int | None:
-        """Сколько дней калориям цели. Правка на пару ккал (выравнивание макросов) — не смена."""
+        """Сколько дней калориям цели. Правка на пару ккал (выравнивание макросов) — не смена;
+        первая запись истории — смена: с неё цель и действует."""
         history = await self._users.goal_history(_require_id(user))
         changed = [t for (_, a), (t, b) in zip(history, history[1:], strict=False)
                    if abs(a - b) >= wn.STEP]
-        return (self._clock() - changed[-1]).days if changed else None
+        last = changed[-1] if changed else history[0][0] if history else None
+        return (self._clock() - last).days if last is not None else None
 
     async def mark(self, user: User) -> None:
         await self._users.mark_week_note(_require_id(user), self._clock())
@@ -99,7 +101,7 @@ class WeekNoteService:
         """Нажали «Поставить». None — цель уже другая или числа в кнопке не наши."""
         cur = await self._a.current_goal(user)
         if (round(cur.daily_kcal) != was or target not in (cur.target, "maintain")
-                or target not in TARGET_FACTORS or kcal < wn.FLOOR
+                or target not in TARGET_FACTORS or kcal < wn.FLOOR - wn.SLACK
                 or not 0 < abs(kcal - was) <= wn.MAX_MOVE + wn.STEP):
             return None
         goal = set_kcal(replace(cur, target=target), kcal)

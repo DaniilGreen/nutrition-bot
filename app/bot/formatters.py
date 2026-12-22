@@ -32,7 +32,7 @@ from app.application.results import (
 from app.bot.ui.kit import also_line, k
 from app.domain.goals import Remaining
 from app.domain.inedible import edible_grams
-from app.domain.week_note import DAYS, OFF_GOAL, STEP, Note
+from app.domain.week_note import DAYS, OFF_GOAL, Note
 
 _LOW_CONFIDENCE = 0.6  # ниже — помечаем разбор как сомнительный
 _SPARK = "▁▂▃▄▅▆▇█"
@@ -638,7 +638,7 @@ def format_week_note(note: Note) -> str:
         lines.append(f"Вес {f.weight_now:.1f} кг{was}.".replace(".", ",", 1 + bool(was)))
     lines += ["", _week_reason(note)]
     if note.proposed is not None:
-        new = round(note.proposed.daily_kcal / STEP) * STEP
+        new = round(note.proposed.daily_kcal)
         way = "меньше" if new < f.goal.daily_kcal else "больше"
         lines.append(f"Цель {k(f.goal.daily_kcal)} → <b>{k(new)}</b> ккал: "
                      f"{way} углеводов, белок и жир те же.")
