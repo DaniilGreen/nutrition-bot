@@ -13,6 +13,7 @@ from app.application.assistant import Assistant
 from app.application.body_scans import BodyScanService
 from app.application.coach import Coach, CoachPort
 from app.application.meal_service import MealService
+from app.application.period import PeriodService
 from app.application.ports import NluPort, SttPort, VisionPort
 from app.application.stats_service import StatsService
 from app.application.weight_service import WeightService
@@ -245,6 +246,11 @@ class Container:
         return BodyScanService(
             SqlBodyScanRepo(session), users, SqlWeightRepo(session), stats, self.clock
         )
+
+    def period_for(self, session: AsyncSession) -> PeriodService:
+        """Новые «Итоги» (D-108): итог периода и «Проверь записи»."""
+        assistant, users = self.assistant_for(session)
+        return PeriodService(assistant, users, SqlProductRepo(session), self.clock)
 
     def assistant_for(self, session: AsyncSession) -> tuple[Assistant, SqlUserRepo]:
         users = SqlUserRepo(session)

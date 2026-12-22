@@ -2081,111 +2081,690 @@
     }).catch(function (e) { toast(e.message, true); });
   }
 
-  /* ── Итоги: графики инлайн-SVG, без библиотек (§5.7) ─────────────────── */
+  /* ── Итоги (D-108, MA-INV-91): ответ сверху, подробности на шаг глубже ─────────────
+     Один запрос `/api/stats/period` на весь обзор: итог против поддержания зон, весы против
+     дневника, прошлый период, категории, слагаемые и «Проверь записи». Считает сервер
+     (INV-1), клиент только рисует. Подробности — экраны внутри вкладки (`state.totView`):
+     cal — калории, check — проверка записей, maint — поддержание, protein, complete, scan. */
 
   var PERIODS = [[7, 'Неделя'], [30, '30 дней'], [90, '3 месяца']];
+  var WORD = { good: 'Хорошо', look: 'Присмотрись', attention: 'Нужно внимание' };
+  var WORD_TONE = { good: 'var(--ok)', look: 'var(--warn)', attention: 'var(--alert)' };
+  var CAT_NAME = { out: 'Еда вне дома', sweets: 'Сладкое', alcohol: 'Алкоголь' };
+  var CAT_SHORT = { out: 'вне дома', sweets: 'сладкое', alcohol: 'алкоголь' };
+  var CAT_COLOR = { out: 'var(--fat)', sweets: 'var(--carb)', alcohol: 'var(--prot)' };
+  var KIND_NAME = { cut: 'жиросжигание', maintain: 'поддержание', bulk: 'набор',
+    partial: 'неполных', empty: 'без записей' };
+
+  /* Цвет дня по зоне относительно цели: своя зона — зелёная, «не туда» — тёплые тона.
+     --danger здесь нет: он только для величины перебора (MA-INV-20). */
+  function kindColor(kind, target) {
+    if (kind === 'partial') return 'var(--border)';
+    if (kind === 'empty') return 'var(--surface-3)';
+    if (kind === target) return 'var(--ok)';
+    if (kind === 'bulk' || (target === 'bulk' && kind === 'cut')) return 'var(--alert)';
+    if (kind === 'maintain') return 'var(--warn)';
+    return 'var(--bar)';
+  }
+
+  function signed(v, digits) {
+    if (v == null) return '—';
+    var r = Number(n(Math.abs(v), digits).replace(',', '.'));
+    return (v > 0 && r ? '+' : v < 0 && r ? '−' : '') + n(Math.abs(v), digits);
+  }
+
+  function isoDay(iso) { return Date.parse(String(iso).slice(0, 10) + 'T00:00:00Z'); }
+  function addDays(iso, k) { return new Date(isoDay(iso) + k * 864e5).toISOString().slice(0, 10); }
+  function range(a, b) { return shortDate(a) + ' – ' + shortDate(b); }
+  function monthSpan(a, b) {
+    var ma = MON[Number(a.split('-')[1]) - 1], mb = MON[Number(b.split('-')[1]) - 1];
+    return ma === mb ? ma : ma + '–' + mb;
+  }
+  var WEEKDAY = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+  function dayLabel(iso) { return shortDate(iso) + ', ' + WEEKDAY[new Date(isoDay(iso)).getUTCDay()]; }
 
   function renderTotals() {
     document.getElementById('title').textContent = 'Итоги';
-    loadingFor('tot');
+    if (state.land === 'comp') state.totView = 'scan';   /* MA-INV-78: из бота — к составу тела */
+    state.land = null;
+    var view = state.totView || '';
+    loadingFor('tot:' + view);
     var days = activePeriod();
     var nothing = function () { return null; };
-    Promise.all([
-      api('/api/stats/series?days=' + days),
-      api('/api/stats/weight?limit=365').catch(function () { return { points: [] }; }),
-      api('/api/stats/reconcile?days=' + Math.max(days, 14)).catch(nothing),
-      api('/api/stats/contributions?days=' + days).catch(nothing),
-      api('/api/stats/contributions?by=protein&days=' + days).catch(nothing),
-      api('/api/stats/accuracy?days=' + days).catch(nothing),
-      api('/api/week?weeks_ago=' + (state.weekAgo || 0)).catch(nothing),
-      api('/api/body-scans').catch(nothing)
-    ]).then(function (res) {
-      /* Опоздавший ответ — с вкладки ушли или период уже другой (чип, настройки):
-         рисовать его значит показать не тот период поверх верного. */
-      if (state.tab !== 'tot' || activePeriod() !== days) return;
-      var land = state.land;   /* MA-INV-78: прокрутка к карточке — только при входе */
-      state.land = null;
-      var d = res[0], w = res[1], rec = res[2], con = res[3], pro = res[4], acc = res[5];
-      var wk = res[6] && res[6].week ? weekCard(res[6].week, state.weekAgo || 0) : '';
-      var comp = compCard(res[7]);
-      /* Без единой записи графики рисуют пустые сетки и «среднее 0 при цели
-         170» — шесть коробок, которые выглядят поломкой, а не отсутствием
-         данных. Одна честная карточка понятнее. */
-      if (!d.days.some(function (x) { return x.meals > 0; })) {
-        show(wk + comp + periods() +
-          card('За этот период записей нет',
-               '<div class="state">Выбери период побольше или запиши, что съел, — ' +
-               'графики появятся сами.</div>', ''));
-        return landAt(land);
-      }
-      show(wk + periods() +
-           reconcileCard(rec) +
-           comp +
-           card('Белок по дням', barChart(d, 'protein_g', d.goal.protein_g, 'var(--prot)'),
-                'Среднее ' + n(avg(d, 'protein_g')) + ' г при цели ' + n(d.goal.protein_g) + '.') +
-           card('Ккал по дням', barChart(d, 'kcal', d.goal.kcal, 'var(--bar)', d.zones),
-                zoneNote(d)) +
-           card('Полнота записей', heat(d),
-                'Светлое — записано много, тёмное — почти пусто. Средние выше ' +
-                'считаются по дням, где есть хоть одна запись.') +
-           weightCard(w) +
-           contribCard(con) +
-           contribCard(pro, {
-             title: 'Откуда приходит белок',
-             unit: 'г',
-             color: 'var(--prot)',
-             note: 'Белок — главный разрыв дневника. Здесь видно, на чём он ' +
-                   'держится: если весь набор идёт с одного продукта, ' +
-                   'пропустил его — просел весь день.'
-           }) +
-           accuracyCard(acc));
-      landAt(land);
+    var reqs = [api('/api/stats/period?days=' + days)];
+    if (!view) {
+      reqs.push(api('/api/stats/weight?limit=365').catch(function () { return { points: [] }; }),
+                api('/api/body-scans').catch(nothing));
+    } else if (view === 'cal') {
+      reqs.push(api('/api/stats/contributions?days=' + days).catch(nothing));
+    } else if (view === 'check') {
+      reqs.push(api('/api/checks'));
+    } else if (view === 'protein') {
+      reqs.push(api('/api/stats/series?days=' + days),
+                api('/api/stats/contributions?by=protein&days=' + days).catch(nothing));
+    } else if (view === 'complete') {
+      reqs.push(api('/api/stats/series?days=' + days));
+    } else if (view === 'scan') {
+      reqs.push(api('/api/body-scans').catch(nothing));
+    }
+    Promise.all(reqs).then(function (res) {
+      /* Опоздавший ответ — с вкладки ушли, период или экран уже другие. */
+      if (state.tab !== 'tot' || activePeriod() !== days || (state.totView || '') !== view) return;
+      state.tot = res[0];
+      show(view ? totDetail(view, res[0], res) : totOverview(res[0], res[1], res[2]));
     }).catch(function (e) {
       if (state.tab === 'tot' && activePeriod() === days) failure(e);
     });
   }
 
-  /* Флагманская панель §4.0: сходится ли дневник с весами.
-     Не обвиняет и не считает «сколько недозаписал» — кладёт рядом два факта. */
-  function reconcileCard(r) {
-    if (!r) return '';
-    if (r.verdict === 'no_weight') {
-      return card('Дневник и весы',
-        '<div class="state">Нужны хотя бы два замера веса за период.</div>',
-        'Без веса сверить записанное не с чем.');
+  function totOverview(p, w, scans) {
+    var head = periods() + '<div class="mic" style="margin:-4px 4px var(--s-3)">' +
+      esc(range(p.now.from, p.now.to)) + ' · полные сутки, сегодня не входит</div>';
+    if (!p.daily.some(function (x) { return x.meals > 0; })) {
+      return head + card('За этот период записей нет',
+        '<div class="state">Выбери период побольше или запиши, что съел, — итог появится сам.</div>',
+        '') + insightCard(p);
     }
-    if (r.verdict === 'not_enough_data') {
-      return card('Дневник и весы',
-        '<div class="state">Данных пока мало.</div>',
-        'На коротком окне вес говорит больше про воду, чем про питание. ' +
-        'Вернись к этой панели через пару недель.');
+    return head + heroCard(p) + insightCard(p) + checksCard(p) + partsCard(p) +
+      daysCard(p) + compareCard(p) + weightTrendCard(p, w, scans) + whereCard(p);
+  }
+
+  /* ── герой: кольцо дней по зонам, итог словами, весы против дневника ── */
+
+  function ring(p) {
+    var R = 60, C = 2 * Math.PI * R, order = ['cut', 'maintain', 'bulk', 'partial', 'empty'];
+    var total = p.now.days || 1, at = 0, gap = 2;
+    var arcs = order.map(function (k) {
+      var c = p.now.counts[k] || 0;
+      if (!c) return '';
+      var len = c / total * C;
+      var dash = Math.max(len - gap, 1);
+      var s = '<circle cx="72" cy="72" r="' + R + '" fill="none" stroke="' +
+        kindColor(k, p.target) + '" stroke-width="12" stroke-dasharray="' + dash.toFixed(1) +
+        ' ' + (C - dash).toFixed(1) + '" stroke-dashoffset="' + (-at).toFixed(1) +
+        '" transform="rotate(-90 72 72)"/>';
+      at += len;
+      return s;
+    }).join('');
+    var said = order.map(function (k) {
+      return (p.now.counts[k] || 0) + ' ' + KIND_NAME[k];
+    }).join(', ');
+    return '<svg width="144" height="144" viewBox="0 0 144 144" role="img" aria-label="' +
+      esc(p.now.days + ' дней по зонам: ' + said) + '">' + arcs + '</svg>';
+  }
+
+  function heroWords(p) {
+    var d = p.now.delta_per_day, t = p.target, B = 100;
+    if (d == null) return ['Мало полных дней', 'Записано меньше половины цели — судить не по чему.'];
+    var goal = t === 'cut' ? 'Цель — жиросжигание.' : t === 'bulk' ? 'Цель — набор.'
+      : 'Цель — поддержание.';
+    if (t === 'cut') {
+      if (d < -B) return ['Дефицит', goal + ' В среднем ' + n(-d) + ' ккал в день ниже поддержания.'];
+      if (d < 0) return ['Почти на поддержании', goal + ' Дефицит есть, но маленький.'];
+      if (d <= B) return ['На поддержании', goal + ' Дефицита нет.'];
+      return ['Выше поддержания', goal + ' В среднем +' + n(d) + ' ккал в день.'];
     }
-    var agree = r.agrees;
-    var head = agree ? 'Сходится' : 'Расходится';
-    /* Расхождение — не недобор цели: у него свой тон (D-MA-7). */
-    var color = agree ? 'var(--text)' : 'var(--alert)';
-    var delta = r.weight_delta_kg;
-    var sign = delta > 0 ? '+' : '';
-    var body =
-      '<div style="display:flex;align-items:baseline;gap:var(--s-2)">' +
-        '<span style="font-size:var(--f-t3);font-weight:600;color:' + color + '">' +
-        esc(head) + '</span></div>' +
-      '<div class="field"><label>Записано в среднем</label>' +
-        '<span class="num" style="font-size:var(--f-body-s)">' +
-        n(r.logged_kcal_per_day) + ' ккал/день</span></div>' +
-      '<div class="field"><label>Вес за период</label>' +
-        '<span class="num" style="font-size:var(--f-body-s)">' + sign + n(delta, 1) +
-        ' кг</span></div>' +
-      (agree ? '' :
-        '<div class="field"><label>Сверх записанного</label>' +
-        '<span class="num" style="font-size:var(--f-body-s);color:var(--alert)">' +
-        '≈' + n(Math.abs(r.gap_kcal_per_day)) + ' ккал/день</span></div>');
-    var note = agree
-      ? 'Записанное и вес говорят одно и то же. Цифрам можно верить.'
-      : 'Вес изменился сильнее, чем объясняет дневник. Обычно это значит, ' +
-        'что часть съеденного не попала в записи. Оценка грубая: килограмм ' +
-        'ткани считаем за 7700 ккал, а вода и гликоген гуляют сами по себе.';
-    return card('Дневник и весы', body, note);
+    if (t === 'bulk') {
+      if (d > B) return ['Профицит', goal + ' В среднем +' + n(d) + ' ккал в день.'];
+      if (d >= -B) return ['На поддержании', goal + ' Профицита почти нет.'];
+      return ['Ниже поддержания', goal + ' В среднем ' + signed(d) + ' ккал в день.'];
+    }
+    if (Math.abs(d) <= B) return ['На поддержании', goal + ' Так и есть.'];
+    return [d < 0 ? 'Ниже поддержания' : 'Выше поддержания',
+            goal + ' В среднем ' + signed(d) + ' ккал в день.'];
+  }
+
+  function totTile(label, value, sub) {
+    return '<div style="background:var(--surface-2);border-radius:var(--r-field);padding:10px 12px;' +
+      'min-width:0"><div class="cap">' + esc(label) + '</div>' +
+      '<div class="num" style="font-size:var(--f-t2);font-weight:600;line-height:1.25">' +
+      esc(value) + '</div><div class="mic">' + esc(sub) + '</div></div>';
+  }
+
+  function heroCard(p) {
+    var s = p.now, words = heroWords(p), sc = s.scale;
+    var scale = sc ? totTile('Весы', signed(sc.delta_kg, 1) + ' кг',
+                          n(sc.from_kg, 1) + ' → ' + n(sc.to_kg, 1))
+                   : totTile('Весы', '—', 'нужно взвешивание в начале и в конце');
+    var diary = s.diary_kg == null ? totTile('По дневнику', '—', 'нет полных дней')
+      : totTile('По дневнику', signed(s.diary_kg, 1) + ' кг',
+             s.agrees == null ? 'сверить не с чем'
+             : s.agrees ? 'сходится, ±1 кг вода'
+             : 'расходится на ' + n(Math.abs(sc.delta_kg - s.diary_kg), 1) + ' кг');
+    var legend = ['cut', 'maintain', 'bulk', 'partial', 'empty'].filter(function (k) {
+      return k !== 'empty' || s.counts.empty;
+    }).map(function (k) {
+      return '<span><i style="background:' + kindColor(k, p.target) + '"></i>' + KIND_NAME[k] +
+        ' <b class="num" style="color:var(--text)">' + n(s.counts[k] || 0) + '</b></span>';
+    }).join('');
+    return '<section class="card tot-hero">' +
+      '<div class="tot-top"><div class="tot-ring">' + ring(p) +
+        '<div class="tot-ring-c"><span class="num">' + signed(s.delta_per_day) + '</span>' +
+        '<span class="mic">ккал в день<br>от поддержания</span></div></div>' +
+        '<div class="tot-words">' +
+          '<span class="mic" style="text-transform:uppercase;letter-spacing:.6px">Период</span>' +
+          '<span style="font-size:var(--f-t2);font-weight:700;line-height:1.2">' + esc(words[0]) +
+          '</span><span class="cap">' + esc(words[1]) + '</span></div></div>' +
+      '<div class="tot-tiles">' + scale + diary + '</div>' +
+      '<div class="legend">' + legend + '</div></section>';
+  }
+
+  /* ── подсказка: откуда поддержание (D-107) ── */
+
+  function maintWords(p) {
+    var m = p.maintenance, z = p.zones;
+    if (!m) {
+      return ['Поддержание из цели',
+        'Зоны считаются от ' + n(z.maintain_kcal) + ' — это цель, пересчитанная назад. ' +
+        'Взвешивайся раз в 4–5 дней: с шести взвешиваний за 6 недель поддержание встанет по весам.'];
+    }
+    var t = m.trend || {}, b = m.body;
+    var inbody = b && b.source === 'energy' ? 'по InBody' : 'по замеру';
+    if (m.diverged) {
+      return ['Поддержание по весам',
+        'Весы и замер разошлись на ' + n(Math.abs(m.gap_kcal)) + ' ккал: по весам ' + n(t.kcal) +
+        ', ' + inbody + ' ' + n(b.kcal) + '. Зоны считаются от ' + n(m.kcal) + ' по весам. ' +
+        (t.kcal < b.kcal
+          ? 'Либо расход ниже замера, либо часть еды не доходит до дневника. Следующий замер покажет, кто прав.'
+          : 'Либо расход выше замера, либо в дневнике лишнее.')];
+    }
+    if (m.calibrating) {
+      return ['Весы копят данные',
+        n(t.weighins || 0) + ' взвешиваний из ' + n(t.need_weighins || 6) + ' за ' +
+        n((t.window_days || 42) / 7) + ' недель. Пока зоны — ' + inbody + ': ' + n(m.kcal) + '.'];
+    }
+    if (m.source === 'blend') {
+      return ['Поддержание ' + n(m.kcal),
+        'Весы (' + n(t.kcal) + ') и ' + (b.source === 'energy' ? 'InBody' : 'замер') + ' (' +
+        n(b.kcal) + ') сходятся — берём среднее по точности.'];
+    }
+    return ['Поддержание по весам',
+      n(m.kcal) + ' по тренду весов за ' + n((t.window_days || 42) / 7) +
+      ' недель. Замера InBody нет — сверить не с чем.'];
+  }
+
+  function insightCard(p) {
+    var w = maintWords(p);
+    return '<section class="card tot-tip"><span class="mic tot-kicker">' + esc(w[0]) + '</span>' +
+      '<p style="margin:0">' + esc(w[1]) + '</p>' +
+      '<button class="tot-link" data-tv="maint">Почему ' + n(p.zones.maintain_kcal) + ' →</button>' +
+      '</section>';
+  }
+
+  /* ── «Проверь записи» (B) ── */
+
+  function checkTone(c) {
+    return c.delta_kcal != null && Math.abs(c.delta_kcal) >= 200 ? 'var(--alert)' : 'var(--warn)';
+  }
+
+  function checkWhen(c) {
+    if (!c.at) return '';
+    var how = { voice: 'голос', photo: 'фото', label: 'этикетка', menu: 'меню', text: 'текст',
+      quick: 'повтор' }[c.input_type] || '';
+    return shortDate(c.at.slice(0, 10)) + ' ' + c.at.slice(11, 16) + (how ? ' · ' + how : '');
+  }
+
+  function checkRow(c, full) {
+    var delta = c.delta_kcal == null ? '' : '≈ ' + signed(c.delta_kcal);
+    return '<div class="tot-check" data-ckey="' + esc(c.key) + '" data-cdelta="' +
+      Math.abs(c.delta_kcal || 0) + '">' +
+      '<span class="tot-stripe" style="background:' + checkTone(c) + '"></span>' +
+      '<div style="flex:1;min-width:0">' +
+        (full ? '<div class="mic">' + esc(checkWhen(c)) + '</div>' : '') +
+        '<div style="font-size:var(--f-body-s)">' + esc(c.title) + '</div>' +
+        '<div class="mic">' + esc(c.detail) + '</div>' +
+        (full ? '<div class="tot-acts">' +
+          (c.fix_grams != null
+            ? '<button class="badge" data-cfix="' + esc(c.key) + '">Поправить: ' +
+              n(c.fix_grams) + ' г</button>'
+            : '<button class="badge" data-openday="' + esc(c.day || '') + '">Открыть день</button>') +
+          '<button class="badge off" data-cok="' + esc(c.key) + '">Всё верно</button></div>' : '') +
+      '</div><span class="num cap" style="white-space:nowrap">' + esc(delta) + '</span></div>';
+  }
+
+  function kiloKcal(v) { return v >= 1000 ? n(v / 1000, 1) + ' тыс. ккал' : n(v) + ' ккал'; }
+
+  function checksCard(p) {
+    var c = p.checks;
+    if (!c.count) {
+      return '<section class="card" style="margin-top:var(--s-3)"><div class="tot-h">' +
+        '<h2>Проверь записи</h2><span class="cap">нечего</span></div>' +
+        '<div class="mic">За 30 дней правила не нашли расхождений между сказанным и записанным.</div>' +
+        '</section>';
+    }
+    return '<section class="card" style="margin-top:var(--s-3)"><div class="tot-h">' +
+      '<h2>Проверь записи</h2><span class="num cap" style="color:var(--alert)">' + n(c.count) +
+      (c.kcal ? ' · ≈ ' + kiloKcal(c.kcal) : '') + '</span></div>' +
+      c.top.map(function (x) { return checkRow(x, false); }).join('') +
+      '<button class="tot-link" data-tv="check">Все ' + n(c.count) + ' →</button></section>';
+  }
+
+  /* ── «Из чего сложился период»: пять слагаемых, слово и тонкая полоса (Oura) ── */
+
+  function partRow(label, word, share, sub, view) {
+    var inner = '<span class="tot-pr"><span>' + esc(label) + '</span><span style="color:' +
+      WORD_TONE[word] + ';font-size:var(--f-body-s)">' + esc(WORD[word]) + (view ? ' ›' : '') +
+      '</span></span><span class="track" style="margin-top:0"><i style="width:' +
+      Math.round(share * 100) + '%;background:' + WORD_TONE[word] + '"></i></span>' +
+      '<span class="mic">' + esc(sub) + '</span>';
+    return view ? '<button class="tot-part" data-tv="' + view + '">' + inner + '</button>'
+                : '<div class="tot-part">' + inner + '</div>';
+  }
+
+  function partsCard(p) {
+    var by = {};
+    p.contributors.forEach(function (x) { by[x.key] = x; });
+    var z = by.zone, pr = by.protein, cm = by.complete, ac = by.accuracy, so = by.sober;
+    var zl = { cut: 'Дефицит', maintain: 'Поддержание', bulk: 'Профицит' }[z.zone] || 'Зона цели';
+    var alc = p.categories.filter(function (x) { return x.key === 'alcohol'; })[0];
+    return '<section class="card" style="margin-top:var(--s-3)">' +
+      '<h2 class="tot-h2">Из чего сложился период</h2>' +
+      partRow(zl, z.word, z.share, n(z.days) + ' из ' + n(z.full_days) + ' полных дней — ' +
+              (ZONE_NAME[z.zone] || ''), 'cal') +
+      partRow('Белок', pr.word, pr.share, n(pr.grams) + ' г в день из ' + n(pr.goal), 'protein') +
+      partRow('Полнота записей', cm.word, cm.share, n(cm.full_days) + ' полных дней из ' +
+              n(cm.days) + ' · ' + n(cm.partial) + ' неполных · ' + n(cm.empty) + ' пустых',
+              'complete') +
+      partRow('Точность', ac.word, ac.share, n(ac.share * 100) + ' % калорий без вопросов' +
+              (ac.checks ? ' · ' + n(ac.checks) + ' записей проверить' : ''), 'check') +
+      partRow('Без алкоголя', so.word, so.share, n(so.days) + ' дней из ' + n(so.of) +
+              (alc && alc.kcal ? ' · алкоголь ' + n(alc.share * 100, 1) + ' % калорий' : ''),
+              'cal') +
+      '</section>';
+  }
+
+  /* ── «Ккал по дням»: нажатие на день — выбор, «Открыть день» — вкладка «День» (A) ── */
+
+  function daysCard(p) {
+    var z = p.zones, xs = p.daily, H = 140;
+    var max = Math.max(z.bulk_above * 1.15, p.goal_kcal * 1.1,
+      Math.max.apply(null, xs.map(function (x) { return x.kcal; })));
+    var y = function (v) { return Math.round(Math.min(v, max) / max * H); };
+    if (state.totSel == null || !xs[state.totSel] || state.totSelDays !== xs.length) {
+      state.totSelDays = xs.length;
+      state.totSel = xs.length - 1;
+      for (var i = xs.length - 1; i >= 0; i--) { if (xs[i].meals) { state.totSel = i; break; } }
+    }
+    var bars = xs.map(function (x, i) {
+      var top = x.tone === 'over' ? Math.max(0, y(x.kcal) - y(z.bulk_above)) : 0;
+      var base = y(x.kcal) - top;
+      var color = x.kind === 'partial' ? 'var(--border)'
+        : x.tone === 'warn' ? 'var(--warn)' : 'var(--bar)';
+      return '<button class="tot-bar" data-tsel="' + i + '" aria-pressed="' + (i === state.totSel) +
+        '" aria-label="' + esc(dayLabel(x.date) + ': ' + n(x.kcal) + ' ккал, ' +
+        (KIND_NAME[x.kind] || '')) + '">' +
+        (top ? '<span style="height:' + top + 'px;background:var(--danger)"></span>' : '') +
+        '<span style="height:' + Math.max(base, x.meals ? 2 : 0) + 'px;background:' + color +
+        '"></span></button>';
+    }).join('');
+    var band = '<div class="tot-band" style="bottom:' + y(z.cut_below) + 'px;height:' +
+      Math.max(y(z.bulk_above) - y(z.cut_below), 2) + 'px;background:' +
+      (z.target === 'cut' ? 'rgba(255,212,38,.2)' : 'rgba(167,171,178,.16)') + '"></div>' +
+      '<div class="tot-goal" style="bottom:' + y(p.goal_kcal) + 'px"></div>';
+    var mid = xs[Math.floor(xs.length / 2)];
+    return '<section class="card" style="margin-top:var(--s-3)"><div class="tot-h">' +
+      '<h2>Ккал по дням</h2><span class="mic">нажми на день</span></div>' +
+      '<div class="tot-bars" style="height:' + H + 'px">' + band +
+        '<div class="tot-bars-in">' + bars + '</div></div>' +
+      '<div class="mic tot-axis"><span>' + shortDate(xs[0].date) + '</span><span>' +
+        shortDate(mid.date) + '</span><span>' + shortDate(xs[xs.length - 1].date) + '</span></div>' +
+      '<div id="totsel" class="tot-sel">' + selStrip(p) + '</div>' +
+      '<div class="legend"><span><i style="background:var(--bar)"></i>' + ZONE_NAME.cut +
+        '</span><span><i style="background:' + (z.target === 'cut' ? 'var(--warn)' : 'var(--bar)') +
+        '"></i>поддержание ' + n(z.cut_below) + '–' + n(z.bulk_above) + '</span>' +
+        '<span><i style="background:var(--danger)"></i>выше поддержания</span>' +
+        '<span><i style="background:var(--line)"></i>цель ' + n(p.goal_kcal) + '</span></div>' +
+      '<div class="mic note">' + esc('Поддержание ' + (ZONE_SRC[z.source] || '') +
+        (z.diverged ? ': замер и весы разошлись — взяты весы.' : '.')) + '</div></section>';
+  }
+
+  function selStrip(p) {
+    var x = p.daily[state.totSel];
+    if (!x) return '';
+    var m = p.zones.maintain_kcal;
+    var text = x.meals ? n(x.kcal) + ' ккал · ' + signed(x.kcal - m) + ' от поддержания'
+      : 'записей нет';
+    return '<div style="min-width:0"><div style="font-size:var(--f-body-s);font-weight:600">' +
+      esc(dayLabel(x.date)) + (x.meals ? ' · ' + esc(KIND_NAME[x.kind] || '') : '') + '</div>' +
+      '<div class="num mic">' + esc(text) + '</div></div>' +
+      '<button class="tot-link" style="min-height:44px" data-openday="' + x.date +
+      '">Открыть день →</button>';
+  }
+
+  /* ── «С прошлым периодом» (F, обещано в §3.6) ── */
+
+  function compareCard(p) {
+    var a = p.before, b = p.now;
+    if (!a.full_days) return '';
+    function row(label, av, bv, diff, last) {
+      var bd = last ? '' : ';border-bottom:1px solid var(--separator)';
+      return '<tr><th scope="row" style="text-align:left;font-weight:400;padding:10px 0' + bd +
+        '">' + esc(label) + '</th><td class="num" style="text-align:right;color:var(--text-muted)' +
+        bd + '">' + esc(av) + '</td><td class="num" style="text-align:right' + bd + '">' +
+        esc(bv) + '</td><td class="num" style="text-align:right;color:var(--text-muted)' + bd +
+        '">' + esc(diff) + '</td></tr>';
+    }
+    function arrow(d, unit) {
+      if (d == null) return '—';
+      return d === 0 ? '=' : (d > 0 ? '↑ ' : '↓ ') + n(Math.abs(d)) + (unit || '');
+    }
+    var ak = a.scale && a.scale.delta_kg, bk = b.scale && b.scale.delta_kg;
+    var pace = ak == null || bk == null ? '—'
+      : Math.abs(bk - ak) < 0.3 ? 'так же' : bk > ak ? 'медленнее' : 'быстрее';
+    if (ak != null && bk != null && (ak > 0 || bk > 0)) pace = signed(bk - ak, 1) + ' кг';
+    var dk = a.kcal_per_day != null && b.kcal_per_day != null ? b.kcal_per_day - a.kcal_per_day : null;
+    var note = '';
+    if (dk != null && ak != null && bk != null) {
+      var less = dk < -50, more = dk > 50, slower = bk - ak > 0.3, faster = ak - bk > 0.3;
+      note = less && slower ? 'Ешь меньше, а вес идёт медленнее: расход упал или прошлый период был водой.'
+        : less && faster ? 'Ешь меньше — и вес идёт быстрее. Сходится.'
+        : more && slower ? 'Ешь больше — и вес идёт медленнее. Сходится.'
+        : more && faster ? 'Ешь больше, а вес идёт быстрее: вода или пропуски в дневнике.'
+        : !less && !more ? 'Ешь столько же, сколько в прошлый период.' : '';
+    }
+    var head = '<tr><th scope="col" style="width:40%"></th>' +
+      [monthSpan(a.from, a.to), monthSpan(b.from, b.to), 'разница'].map(function (h) {
+        return '<th scope="col" class="mic" style="text-align:right;font-weight:400;padding:6px 0;' +
+          'border-bottom:1px solid var(--separator)">' + esc(h) + '</th>';
+      }).join('') + '</tr>';
+    return '<section class="card" style="margin-top:var(--s-3)"><h2 class="tot-h2">С прошлым периодом</h2>' +
+      '<table class="tot-cmp"><thead>' + head + '</thead><tbody>' +
+      row('Ккал в полный день', n(a.kcal_per_day), n(b.kcal_per_day), arrow(dk)) +
+      row('Белок, г в день', n(a.protein_per_day), n(b.protein_per_day),
+          arrow(a.protein_per_day != null && b.protein_per_day != null
+                ? b.protein_per_day - a.protein_per_day : null)) +
+      row('Вес за период', ak == null ? '—' : signed(ak, 1) + ' кг',
+          bk == null ? '—' : signed(bk, 1) + ' кг', pace) +
+      row('Полных дней', n(a.full_days), n(b.full_days), signed(b.full_days - a.full_days), true) +
+      '</tbody></table>' + (note ? '<div class="mic note">' + esc(note) + '</div>' : '') +
+      '</section>';
+  }
+
+  /* ── «Вес» с линией «ожидали по дневнику» (D) ── */
+
+  function weightTrendCard(p, w, scans) {
+    var pts = (w && w.points) || [];
+    var from = addDays(p.now.from, -7), to = addDays(p.now.to, 1);
+    var inP = pts.filter(function (x) { return x.date >= from && x.date <= to; });
+    var exp = p.expected || [];
+    var body, span = '';
+    if (inP.length > 1) {
+      var w0 = inP.map(function (x) { return x.kg; });
+      span = n(Math.min.apply(null, w0), 1) + '–' + n(Math.max.apply(null, w0), 1) + ' кг';
+    }
+    if (inP.length < 2) {
+      body = '<div class="state">' + (inP.length ? 'Одно взвешивание за период — линии нет.'
+        : 'За период взвешиваний нет.') + ' Точнее всего — утром, до еды.</div>';
+    } else {
+      var W = 300, H = 110, pad = 8;
+      var t0 = isoDay(inP[0].date), t1 = isoDay(to), ts = (t1 - t0) || 1;
+      var kgs = inP.map(function (x) { return x.kg; }).concat(exp.map(function (x) { return x.kg; }));
+      var lo = Math.min.apply(null, kgs), hi = Math.max.apply(null, kgs), sp = (hi - lo) || 1;
+      var X = function (iso) { return ((isoDay(iso) - t0) / ts * W).toFixed(1); };
+      var Y = function (kg) { return (H - pad - (kg - lo) / sp * (H - 2 * pad)).toFixed(1); };
+      var st = ' fill="none" vector-effect="non-scaling-stroke" stroke-linecap="round"';
+      var e = exp.filter(function (x) { return isoDay(x.date) >= t0; });
+      body = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" ' +
+        'aria-label="' + esc('Вес с ' + n(inP[0].kg, 1) + ' до ' + n(inP[inP.length - 1].kg, 1) +
+        ' кг' + (exp.length ? '; по дневнику ожидали ' + n(exp[exp.length - 1].kg, 1) : '')) +
+        '" style="display:block;width:100%;height:' + H + 'px;overflow:visible">' +
+        (e.length > 1 ? '<path d="' + e.map(function (x, i) {
+          return (i ? 'L' : 'M') + X(x.date) + ' ' + Y(x.kg);
+        }).join(' ') + '" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4"' + st + '/>' : '') +
+        '<path d="' + inP.map(function (x, i) {
+          return (i ? 'L' : 'M') + X(x.date) + ' ' + Y(x.kg);
+        }).join(' ') + '" stroke="var(--data)" stroke-width="2" stroke-linejoin="round"' + st + '/>' +
+        '<path d="' + inP.map(function (x) { return 'M' + X(x.date) + ' ' + Y(x.kg) + 'h0'; }).join('') +
+        '" stroke="var(--data)" stroke-width="6"' + st + '/></svg>' +
+        '<div class="mic tot-axis"><span>' + shortDate(inP[0].date) + '</span><span>' +
+        shortDate(to) + '</span></div>' +
+        '<div class="legend"><span><i class="sqm"></i>весы</span>' +
+        (exp.length ? '<span><i style="background:var(--accent)"></i>ожидали по дневнику и зонам</span>' : '') +
+        '</div>';
+    }
+    var last = scans && scans.scans && scans.scans.length ? scans.scans[scans.scans.length - 1] : null;
+    return '<section class="card tot-weight" style="margin-top:var(--s-3)"><div class="tot-h"><h2>Вес</h2>' +
+      '<span class="num cap">' + n(inP.length) + ' взвешиваний' +
+        (span ? ' · ' + span : '') + '</span></div>' + body +
+      weightForm(pts) +
+      (last ? '<button class="tot-link" data-tv="scan">Состав тела · InBody ' +
+        esc(shortDate(last.date)) + ' →</button>' : '') +
+      '<div class="mic note">Нажми на замер, чтобы удалить.</div></section>';
+  }
+
+  /* ── «Куда уходят калории» (G) ── */
+
+  function whereCard(p) {
+    var cs = p.categories.filter(function (c) { return c.kcal > 0; });
+    if (!cs.length) return '';
+    var stack = cs.map(function (c) {
+      return '<i style="width:' + (c.share * 100).toFixed(1) + '%;background:' + CAT_COLOR[c.key] + '"></i>';
+    }).join('');
+    var nums = p.categories.map(function (c) {
+      return '<span><b class="num" style="display:block;font-size:var(--f-t3);color:var(--text)">' +
+        n(c.share * 100, c.share < 0.1 ? 1 : 0) + ' %</b>' + CAT_SHORT[c.key] + '</span>';
+    }).join('');
+    return '<button class="card tot-where" data-tv="cal"><span class="tot-pr">' +
+      '<span style="font-size:var(--f-t3);font-weight:600">Куда уходят калории</span>' +
+      '<span style="color:var(--accent)">›</span></span>' +
+      '<span class="tot-stack">' + stack + '</span>' +
+      '<span class="tot-three mic">' + nums + '</span></button>';
+  }
+
+  /* ── подробности ── */
+
+  function back() {
+    return '<button class="tot-back" data-tv="">‹ Итоги</button>';
+  }
+
+  function totDetail(view, p, res) {
+    if (view === 'cal') return back() + calDetail(p, res[1]);
+    if (view === 'check') return back() + checkDetail(res[1]);
+    if (view === 'maint') return back() + maintDetail(p);
+    if (view === 'protein') {
+      var d = res[1];
+      return back() + card('Белок по дням', barChart(d, 'protein_g', d.goal.protein_g, 'var(--prot)'),
+          'Среднее ' + n(avg(d, 'protein_g')) + ' г при цели ' + n(d.goal.protein_g) + '.') +
+        contribCard(res[2], {
+          title: 'Откуда приходит белок', unit: 'г', color: 'var(--prot)',
+          note: 'Если весь белок идёт с одного продукта, пропустил его — просел весь день.'
+        });
+    }
+    if (view === 'complete') {
+      return back() + card('Полнота записей', heat(res[1]),
+        'Светлое — записано много, тёмное — почти пусто. Полный день в итогах — записано ' +
+        'хотя бы полцели; неполные дни не судим: они почти наверняка недописаны.');
+    }
+    if (view === 'scan') {
+      return back() + (compCard(res[1]) ||
+        card('Состав тела', '<div class="state">Замеров InBody пока нет.</div>', ''));
+    }
+    return back();
+  }
+
+  function weeksChart(p) {
+    var ws = p.now.weeks;
+    if (!ws.length) return '';
+    var W = 300, H = 120, mid = H / 2;
+    var max = Math.max.apply(null, ws.map(function (w) { return Math.abs(w.kcal); })) || 1;
+    var bw = W / ws.length;
+    var bars = ws.map(function (w, i) {
+      var h = Math.abs(w.kcal) / max * (mid - 14);
+      var x = i * bw + bw * 0.2, y = w.kcal >= 0 ? mid - h : mid;
+      return '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + (bw * 0.6).toFixed(1) +
+        '" height="' + Math.max(h, 1).toFixed(1) + '" rx="3" fill="' +
+        (w.kcal > 0 ? 'var(--alert)' : 'var(--bar)') + '"/>';
+    }).join('');
+    var labels = ws.map(function (w) {
+      return '<span style="flex:1;text-align:center">' + shortDate(w.from) + '<br><b class="num" ' +
+        'style="color:var(--text)">' + signed(w.kcal) + '</b></span>';
+    }).join('');
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" ' +
+      'aria-label="Баланс по неделям" style="display:block;width:100%;height:' + H + 'px">' +
+      '<line x1="0" x2="' + W + '" y1="' + mid + '" y2="' + mid +
+      '" stroke="var(--separator)" vector-effect="non-scaling-stroke"/>' + bars + '</svg>' +
+      '<div class="mic" style="display:flex">' + labels + '</div>';
+  }
+
+  function calDetail(p, top) {
+    var s = p.now, z = p.zones;
+    var zonePart = p.contributors[0];
+    var kg = s.delta_total / 7700;
+    var head = '<section class="card"><span class="mic">' +
+      esc((z.target === 'bulk' ? 'Профицит' : 'Дефицит') + ' · ' + range(s.from, s.to)) + '</span>' +
+      '<div class="num" style="font-size:var(--f-hero);font-weight:700;letter-spacing:-1.5px;' +
+      'line-height:1.1">' + signed(s.delta_total) + ' <span class="cap">ккал</span></div>' +
+      '<div style="margin-top:4px"><b style="color:' + WORD_TONE[zonePart.word] + '">' +
+      esc(WORD[zonePart.word]) + '.</b> ' + esc(signed(s.delta_per_day) + ' в день за ' +
+      n(s.full_days) + ' полных дней — это около ' + n(Math.abs(kg), 1) + ' кг жира.') + '</div>' +
+      '<div class="mic note">' + esc('Поддержание ' + n(z.maintain_kcal) + ' ' +
+        (ZONE_SRC[z.source] || '') + '.' + (s.scale ? ' Весы за период ' +
+        signed(s.scale.delta_kg, 1) + ' кг.' : '')) + '</div></section>';
+    var big = s.weeks.slice().sort(function (a, b) { return b.kcal - a.kcal; })[0];
+    var weeksNote = big && big.kcal > 0
+      ? 'Неделя с ' + shortDate(big.from) + ' дала ' + signed(big.kcal) + '.'
+      : 'Ни одна неделя не ушла выше поддержания.';
+    var weeks = card('По неделям', weeksChart(p), weeksNote +
+      ' Неделя с понедельника; в крайние попадают не все дни.');
+    var sides = card('Дни ниже и выше поддержания',
+      '<div class="field"><label>' + n(s.below.days) + ' дней ниже</label><span class="num">' +
+        signed(s.below.kcal) + '</span></div>' +
+      '<div class="field"><label>' + n(s.above.days) + ' дней выше</label><span class="num">' +
+        signed(s.above.kcal) + '</span></div>',
+      s.bulk.days ? 'Из них ' + n(s.bulk.days) + ' дней набора дали ' + signed(s.bulk.kcal) + '.'
+        : 'Дней набора нет.');
+    var cats = card('Куда уходят калории', p.categories.map(function (c) {
+      return '<div style="padding:7px 0"><div class="tot-pr"><span>' + esc(CAT_NAME[c.key]) +
+        '</span><span class="num cap">' + esc(kiloKcal(c.kcal).replace(' ккал', '') + ' · ' +
+        n(c.share * 100, c.share < 0.1 ? 1 : 0) + ' %') + '</span></div>' +
+        '<div class="track" style="margin-top:5px"><i style="width:' + (c.share * 100).toFixed(1) +
+        '%;background:' + CAT_COLOR[c.key] + '"></i></div>' +
+        '<div class="mic" style="margin-top:3px">' + esc((c.key === 'alcohol' && c.days
+          ? n(c.days) + ' дней · ' : '') + (c.examples.join(' · ') || 'нет')) + '</div></div>';
+    }).join(''), 'Категории — по названию позиции, без модели: «пицца» дома тоже попадёт ' +
+      'во «вне дома». Фото меню — всегда вне дома.');
+    return head + weeks + sides + cats + contribCard(top, { title: 'Чаще всего' });
+  }
+
+  function checkDetail(r) {
+    var items = r.items || [];
+    state.checksLeft = { n: items.length, kcal: r.kcal || 0 };
+    return '<section class="card"><h2 class="tot-h2" style="margin:0">Проверь записи</h2>' +
+      '<div id="chead" class="cap num">' + checkHead() + '</div>' +
+      '<div class="mic note">Правила из аудита, без модели. «Всё верно» запоминается и больше ' +
+      'не спрашивается. «Поправить» меняет вес так же, как правка руками.</div></section>' +
+      (items.length ? '<section class="card" style="margin-top:var(--s-3)">' +
+        items.map(function (c) { return checkRow(c, true); }).join('') + '</section>' : '');
+  }
+
+  function checkHead() {
+    var l = state.checksLeft || { n: 0, kcal: 0 };
+    return l.n ? n(l.n) + ' записей · ≈ ' + kiloKcal(l.kcal) : 'Всё проверено.';
+  }
+
+  function checkDone(key, text, delta) {
+    var row = root.querySelector('.tot-check[data-ckey="' + key + '"]');
+    if (row) {
+      var acts = row.querySelector('.tot-acts');
+      if (acts) acts.innerHTML = '<span class="mic" style="color:var(--ok)">' + esc(text) + '</span>';
+    }
+    if (state.checksLeft) {
+      state.checksLeft.n = Math.max(0, state.checksLeft.n - 1);
+      state.checksLeft.kcal = Math.max(0, state.checksLeft.kcal - Math.abs(delta || 0));
+    }
+    var h = document.getElementById('chead');
+    if (h) h.innerHTML = checkHead();
+  }
+
+  function checkAct(key, kind) {
+    if (state.sending) return;
+    state.sending = true;
+    var row = root.querySelector('.tot-check[data-ckey="' + key + '"]');
+    var delta = row ? Number(row.dataset.cdelta) || 0 : 0;
+    /* MA-INV-32: запись не стирает экран — занята только эта строка */
+    var btns = row ? row.querySelectorAll('button') : [];
+    Array.prototype.forEach.call(btns, function (x) { x.disabled = true; });
+    if (row) row.setAttribute('aria-busy', 'true');
+    send('/api/checks/' + encodeURIComponent(key) + '/' + kind, { method: 'POST' })
+      .then(function (r) {
+        checkDone(key, kind === 'fix' ? 'Поправлено: ' + n(r.grams) + ' г' : 'Отмечено: всё верно', delta);
+        state.lastDay = null;   /* день с этой записью перечитается при входе */
+      })
+      .catch(function (e) {
+        Array.prototype.forEach.call(btns, function (x) { x.disabled = false; });
+        toast(e.message, true);
+      })
+      .then(function () { state.sending = false; if (row) row.removeAttribute('aria-busy'); });
+  }
+
+  function maintDetail(p) {
+    var m = p.maintenance, z = p.zones;
+    var w = maintWords(p);
+    var src = m ? (ZONE_SRC[m.source] || '') : 'из цели';
+    var head = '<section class="card"><span class="mic">Поддержание</span>' +
+      '<div class="num" style="font-size:var(--f-hero);font-weight:700;letter-spacing:-1.5px;' +
+      'line-height:1.1">' + n(z.maintain_kcal) + ' <span class="cap">ккал</span></div>' +
+      '<div class="cap">' + esc(src + (m && m.trend && m.source === 'trend'
+        ? ' за ' + n(m.trend.window_days / 7) + ' недель' : '')) + '</div></section>';
+    var bands = '';
+    if (m && m.body && m.trend && m.trend.kcal != null) {
+      var rows = [['InBody', m.body.kcal, m.body.error, 'var(--prot)'],
+                  ['Весы', m.trend.kcal, m.trend.error, 'var(--accent)']];
+      if (m.source === 'blend') rows.push(['Смесь', m.kcal, m.error, 'var(--ok)']);
+      var lo = Math.min.apply(null, rows.map(function (r) { return r[1] - 2 * r[2]; }));
+      var hi = Math.max.apply(null, rows.map(function (r) { return r[1] + 2 * r[2]; }));
+      var W = 300, X = function (v) { return ((v - lo) / (hi - lo) * W).toFixed(1); };
+      var it = m.trend.intake_kcal;
+      var SH = rows.length * 38 + 6;
+      /* потолок в пикселях: viewBox 300 на окне 1100 раздул бы подписи втрое (responsive.md) */
+      bands = '<svg viewBox="0 0 ' + W + ' ' + SH + '" role="img" ' +
+        'aria-label="Источники поддержания с погрешностью" ' +
+        'style="display:block;width:100%;max-width:420px;overflow:visible">' +
+        rows.map(function (r, i) {
+          var y = 26 + i * 38;
+          /* «записано» — отрезок у каждой полосы, а не сквозная линия: та резала подписи */
+          return (it >= lo && it <= hi ? '<line x1="' + X(it) + '" x2="' + X(it) + '" y1="' +
+            (y - 8) + '" y2="' + (y + 8) + '" stroke="var(--text-muted)" stroke-width="1.5" ' +
+            'stroke-dasharray="2 2"/>' : '') + '<rect x="' + X(r[1] - r[2]) + '" y="' + (y - 5) + '" width="' +
+            (X(r[1] + r[2]) - X(r[1] - r[2])).toFixed(1) + '" height="10" rx="5" fill="' + r[3] +
+            '" fill-opacity="0.35"/><circle cx="' + X(r[1]) + '" cy="' + y + '" r="5" fill="' +
+            r[3] + '"/><text x="0" y="' + (y - 11) + '" fill="var(--text-muted)" font-size="11">' +
+            esc(r[0] + ' ' + n(r[1]) + ' ± ' + n(r[2])) + '</text>';
+        }).join('') + '</svg>' +
+        '<div class="legend"><span>● число · полоса ±σ</span><span>┆ записано в полный день ' +
+        n(it) + '</span></div>';
+    }
+    var t = m && m.trend, now = !m ? 0 : m.calibrating ? 1 : m.diverged ? 3 : m.source === 'blend' ? 2 : 0;
+    function rule(k, text, extra) {
+      return '<div class="tot-rule' + (now === k ? ' on' : '') + '"><b class="num">' + k + '</b>' +
+        '<span>' + esc(text) + (extra ? ' <b>' + esc(extra) + '</b>' : '') + '</span></div>';
+    }
+    var gap = m && m.gap_kcal != null ? 'Сейчас: ' + n(Math.abs(m.gap_kcal)) + ' при пороге ' +
+      n(m.diverge_kcal) + (m.diverged ? '; назад к смеси — ниже ' + n(m.return_kcal) : '') + '.' : '';
+    var rules = card(m && m.diverged ? 'Два источника разошлись' : 'Как выбирается число',
+      bands + rule(1, 'Взвешиваний за 6 недель меньше ' + n((t && t.need_weighins) || 6) +
+        ' — берём замер с пометкой «калибруется».') +
+      rule(2, 'Источники сходятся — смесь по точности: у кого полоса уже, у того голос больше.') +
+      rule(3, 'Разошлись больше чем на 2σ — берём тренд весов и показываем пометку.', gap),
+      w[1]);
+    var zones = '<div class="mic note" style="margin:var(--s-3) 4px 0">' + esc('Зоны: жиросжигание ниже ' +
+      n(z.cut_below) + ', поддержание ' + n(z.cut_below) + '–' + n(z.bulk_above) +
+      ', набор выше. «Весы · по дневнику» берёт то же число.') + '</div>';
+    return head + rules + zones;
+  }
+
+  function openDay(iso) {
+    if (!iso) return;
+    var today = addDays(state.tot ? state.tot.now.to : iso, 1);
+    var ago = Math.max(0, Math.round((isoDay(today) - isoDay(iso)) / 864e5));
+    state.tab = 'day';
+    state.daysAgo = ago;
+    state.open = {};
+    [].forEach.call(nav.querySelectorAll('button'), function (x) {
+      if (x.dataset.tab === 'day') x.setAttribute('aria-current', 'page');
+      else x.removeAttribute('aria-current');
+    });
+    render();
   }
 
   /* §3.3: абсолютный вклад в калории, а НЕ доля макросов. Доли нормируются
@@ -2222,39 +2801,6 @@
     return card(o.title || 'Куда уходят калории', rows,
       o.note || 'Столько калорий пришло с каждым продуктом за период. Не доля, ' +
       'а сумма: долю легко улучшить, просто съев меньше.');
-  }
-
-  /* §3.5: доверие к цифре — какая часть калорий оценена, а не выверена. */
-  function accuracyCard(a) {
-    if (!a || !a.total_kcal) return '';
-    var share = Math.round(a.estimated_share * 100);
-    var body =
-      '<div class="num" style="font-size:var(--f-t1);font-weight:700;letter-spacing:-0.8px">' +
-        n(100 - share) + '%</div>' +
-      '<div class="cap" style="margin-top:2px">калорий из выверенных цифр</div>' +
-      '<div class="track" style="margin-top:var(--s-3)"><i style="width:' +
-        (100 - share) + '%"></i></div>';
-    return card('Доверие к цифре', body,
-      share > 50
-        ? 'Больше половины калорий — оценка модели. Поправь плотности у самых ' +
-          'частых продуктов во вкладке «Продукты», и цифра станет твёрже.'
-        : 'Оценок ' + n(share) + '%. Позиции со знаком ≈ можно уточнить в каталоге.');
-  }
-
-  /* §6.12: вес без правки бесполезен — опечатку «83,6» вместо «93,6» иначе
-     не убрать, а именно про такой выброс график и рассказывает. */
-  function weightCard(w) {
-    var pts = w.points || [];
-    var body = pts.length > 1
-      ? line(pts)
-      : '<div class="state">Замеров пока мало — тренд появится со второго.</div>';
-    var note = pts.length > 1
-      ? (pts.length < 5
-          ? n(pts.length) + ' замера — данных мало, тренд будет гулять.'
-          : 'Замеров: ' + n(pts.length) + ', первый — ' + shortDate(pts[0].date) + '.')
-      : 'Точнее всего — утром, до еды.';
-    return card('Вес', body + weightForm(pts),
-                note + ' Нажми на замер, чтобы удалить.');
   }
 
   /* «18 июн»; год — только не текущий: история веса переходит через Новый год. */
@@ -2437,56 +2983,6 @@
       '<div class="legend"><span><i style="background:#EDF1F5"></i>записано много</span>' +
       '<span><i style="background:#7C8899"></i>частично</span>' +
       '<span><i style="background:var(--surface-3)"></i>мало</span></div>';
-  }
-
-  /* §6.12: ось X — время, а не номер замера: две недели без весов иначе сжимались в один
-     шаг, и наклон врал. Кружки — нулевые отрезки с круглым концом и non-scaling-stroke:
-     svg растянут (preserveAspectRatio="none"), и настоящий circle стал бы овалом.
-     Подписи — HTML рядом, а не <text>: растянутый svg растянул бы и буквы. */
-  function line(points) {
-    var H = 120, W = 300, pad = 8;
-    var kg = points.map(function (p) { return p.kg; });
-    var t = points.map(function (p) { return Date.parse(p.date); });
-    var lo = Math.min(...kg), hi = Math.max(...kg), span = (hi - lo) || 1;
-    var t0 = t[0], ts = (t[t.length - 1] - t0) || 1;
-    var x = function (i) { return ((t[i] - t0) / ts * W).toFixed(1); };
-    var y = function (v) { return H - pad - (v - lo) / span * (H - 2 * pad); };
-    var last = points.length - 1;
-    var ticks = [hi, (hi + lo) / 2, lo];
-    var stroke = ' fill="none" vector-effect="non-scaling-stroke" stroke-linecap="round"';
-    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" ' +
-      'aria-label="Вес с ' + shortDate(points[0].date) + ' по ' + shortDate(points[last].date) +
-      '" style="display:block;width:100%;height:' + H + 'px;overflow:visible">' +
-      ticks.map(function (v) {
-        return '<path d="M0 ' + y(v).toFixed(1) + 'H' + W + '" stroke="var(--separator)" ' +
-          'stroke-width="1"' + stroke + '/>';
-      }).join('') +
-      '<path d="' + points.map(function (p, i) {
-        return (i ? 'L' : 'M') + x(i) + ' ' + y(p.kg).toFixed(1);
-      }).join(' ') + '" stroke="var(--data)" stroke-width="2" stroke-linejoin="round"' +
-      stroke + '/>' +
-      '<path d="' + points.slice(0, last).map(function (p, i) {
-        return 'M' + x(i) + ' ' + y(p.kg).toFixed(1) + 'h0';
-      }).join('') + '" stroke="var(--data)" stroke-width="6"' + stroke + '/>' +
-      '<path d="M' + x(last) + ' ' + y(kg[last]).toFixed(1) + 'h0" stroke="var(--warn)" ' +
-        'stroke-width="8"' + stroke + '/></svg>';
-    var axis = ticks.map(function (v) {
-      return '<span style="position:absolute;right:0;top:' + (y(v) / H * 100).toFixed(1) +
-        '%;margin-top:-0.6em;line-height:1.2">' + n(v, 1) + '</span>';
-    }).join('');
-    var midIso = new Date(t0 + ts / 2).toISOString().slice(0, 10);
-    var d = Math.round((kg[last] - kg[0]) * 10) / 10;
-    return '<div class="legend" style="margin:0 0 var(--s-3)"><span class="num">' +
-        n(kg[last], 1) + ' кг</span><span class="num" style="color:' +
-        (d > 0 ? 'var(--warn)' : 'var(--text-muted)') + '">' +
-        (d > 0 ? '+' : '') + n(d, 1) + ' кг с ' + shortDate(points[0].date) + '</span></div>' +
-      '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto;' +
-        'column-gap:var(--s-2);row-gap:var(--s-1)">' + svg +
-        '<div class="mic num" style="position:relative;min-width:30px;height:' + H + 'px">' +
-          axis + '</div>' +
-        '<div class="mic" style="display:flex;justify-content:space-between">' +
-          '<span>' + shortDate(points[0].date) + '</span><span>' + shortDate(midIso) +
-          '</span><span>' + shortDate(points[last].date) + '</span></div></div>';
   }
 
   /* Виды верхней панели. Значения совпадают с ветками в hero() — разъедутся,
@@ -3240,11 +3736,6 @@
   function ddmm(iso) {
     var a = String(iso).split('-');
     return a[2] + '.' + a[1] + '.' + a[0];
-  }
-
-  function signed(v, digits) {
-    if (v == null) return '—';
-    return (v > 0 ? '+' : v < 0 ? '−' : '') + n(Math.abs(v), digits);
   }
 
   /* Ось — изменение от первого замера, а не абсолютные кг: на общей шкале
@@ -4307,6 +4798,7 @@
     if (!b) return;
     state.tab = b.dataset.tab;
     state.daysAgo = 0;
+    state.totView = '';   /* вкладка «Итоги» всегда открывается обзором */
     state.fresh = null;
     [].forEach.call(nav.querySelectorAll('button'), function (x) {
       if (x.dataset.tab === state.tab) x.setAttribute('aria-current', 'page');
@@ -4353,6 +4845,26 @@
 
     var b = e.target.closest('button');
     if (!b) return;
+
+    /* D-108: «Итоги» — переход на шаг глубже и назад, выбор дня, «Проверь записи». */
+    if ('tv' in b.dataset) {
+      state.totView = b.dataset.tv || '';
+      if (window.scrollTo) window.scrollTo(0, 0);
+      return renderTotals();
+    }
+    if (b.dataset.tsel != null) {
+      /* На месте: перерисовка всего экрана прыгнула бы наверх (MA-INV-32). */
+      state.totSel = Number(b.dataset.tsel);
+      [].forEach.call(root.querySelectorAll('.tot-bar'), function (x) {
+        x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+      });
+      var sel = document.getElementById('totsel');
+      if (sel && state.tot) sel.innerHTML = selStrip(state.tot);
+      return;
+    }
+    if (b.dataset.openday != null) return openDay(b.dataset.openday);
+    if (b.dataset.cfix) return checkAct(b.dataset.cfix, 'fix');
+    if (b.dataset.cok) return checkAct(b.dataset.cok, 'ok');
 
     if (b.dataset.meal) {
       state.open[b.dataset.meal] = !state.open[b.dataset.meal];

@@ -12,10 +12,15 @@ from zoneinfo import ZoneInfo
 
 from app.application.body_scans import GoalProposal, Overview
 from app.application.entities import Meal, MealItem, User
+from app.application.period import PeriodReport
 from app.application.results import MealSession
 from app.domain import energy
 from app.domain.body_scan import SEGMENTS, BodyScan, Change
+from app.domain.checks import Check
 from app.domain.goals import ACTIVITY_FACTORS, TARGET_FACTORS, Goal, Remaining
+from app.domain.maintenance import MIN_WEIGHINS, TREND_DAYS, Maintenance
+from app.domain.period import Summary, word
+from app.domain.timeframe import local_date
 from app.domain.week import WeekBalance
 from app.domain.zones import Zones, week_tone, zones_json
 
@@ -291,5 +296,111 @@ def overview_json(o: Overview, tz: str) -> dict[str, Any]:
             "verdict": o.forecast.verdict,
             "target_pct": o.forecast.target_pct,
             "months": o.forecast.months,
+        },
+    }
+
+
+# --- D-108: новые «Итоги» -------------------------------------------------------------------
+
+def maintenance_json(m: Maintenance | None) -> dict[str, Any] | None:
+    """Поддержание и почему оно такое (D-107): для подсказки и экрана «Почему 2 216»."""
+    if m is None:
+        return None
+    t = m.trend
+    th = m.thresholds
+    return {
+        "kcal": m.kcal, "source": m.source, "error": m.error,
+        "diverged": m.diverged, "calibrating": m.calibrating, "mode": m.mode,
+        "body": None if m.body is None else {
+            "kcal": m.body.kcal, "error": m.body.error, "source": m.body.source},
+        "trend": None if t is None else {
+            "kcal": t.estimate.kcal if t.estimate else None,
+            "error": t.estimate.error if t.estimate else None,
+            "weighins": t.weighins, "span_days": t.span_days, "full_days": t.full_days,
+            "intake_kcal": t.intake_kcal, "slope_kg_week": t.slope_kg_week,
+            "window_days": TREND_DAYS, "need_weighins": MIN_WEIGHINS,
+        },
+        "gap_kcal": m.gap_kcal, "sigma": m.gap_sigma,
+        "diverge_kcal": th[0] if th else None, "return_kcal": th[1] if th else None,
+    }
+
+
+def _summary_json(s: Summary) -> dict[str, Any]:
+    sc = s.scale
+    return {
+        "from": s.start.isoformat(), "to": s.end.isoformat(), "days": s.days,
+        "counts": s.counts, "full_days": s.full_days,
+        "kcal_per_day": s.kcal_per_day, "protein_per_day": s.protein_per_day,
+        "delta_per_day": s.delta_per_day, "delta_total": s.delta_total,
+        "below": {"days": s.below[0], "kcal": s.below[1]},
+        "above": {"days": s.above[0], "kcal": s.above[1]},
+        "bulk": {"days": s.bulk[0], "kcal": s.bulk[1]},
+        "weeks": [{"from": w.isoformat(), "kcal": k, "days": n} for w, k, n in s.weeks],
+        "scale": None if sc is None else {
+            "from": sc[0].isoformat(), "from_kg": sc[1], "to": sc[2].isoformat(), "to_kg": sc[3],
+            "delta_kg": s.scale_kg},
+        "diary_kg": s.diary_kg, "agrees": s.agrees,
+    }
+
+
+def check_json(c: Check, tz: str, start_h: int = 0) -> dict[str, Any]:
+    at = c.at.astimezone(ZoneInfo(tz)) if c.at else None
+    return {
+        "key": c.key, "kind": c.kind, "meal_id": c.meal_id, "item_id": c.item_id,
+        "title": c.title, "detail": c.detail, "delta_kcal": c.delta_kcal,
+        "fix_grams": c.fix_grams, "input_type": c.input_type,
+        "at": at.isoformat() if at else None,
+        # День человека (с началом суток): запись в 01:30 — ещё вчера, туда и «Открыть день».
+        "day": local_date(c.at, tz, start_h).isoformat() if c.at else None,
+    }
+
+
+def contributors(r: PeriodReport) -> list[dict[str, Any]]:
+    """Из чего сложился период: пять слагаемых, у каждого слово и доля (Oura)."""
+    s = r.now
+    full = max(s.full_days, 1)
+    own = {"cut": "cut", "maintain": "maintain", "bulk": "bulk"}.get(r.target, "maintain")
+    in_zone = s.counts.get(own, 0)
+    checked = sum(abs(c.delta_kcal or 0) for c in r.checks)
+    acc = 1 - checked / r.total_kcal if r.total_kcal else 1.0
+    prot = (s.protein_per_day or 0) / r.goal_protein if r.goal_protein else 1.0
+    rows = [
+        ("zone", in_zone / full if s.full_days else 0.0,
+         {"days": in_zone, "full_days": s.full_days, "zone": own}),
+        ("protein", min(prot, 1.0), {"grams": s.protein_per_day, "goal": r.goal_protein}),
+        ("complete", s.full_days / s.days,
+         {"full_days": s.full_days, "days": s.days, "partial": s.counts["partial"],
+          "empty": s.counts["empty"]}),
+        ("accuracy", max(acc, 0.0), {"checks": len(r.checks), "kcal": round(checked)}),
+        ("sober", r.sober_days / s.days, {"days": r.sober_days, "of": s.days}),
+    ]
+    return [{"key": k, "share": round(v, 3), "word": word(k, v), **extra} for k, v, extra in rows]
+
+
+def period_json(r: PeriodReport, tz: str, start_h: int = 0) -> dict[str, Any]:
+    s = r.now
+    return {
+        "days": r.days, "goal_kcal": r.goal_kcal, "goal_protein": r.goal_protein,
+        "target": r.target, "zones": zones_json(r.zones),
+        "maintenance": maintenance_json(r.maintenance),
+        "now": _summary_json(s), "before": _summary_json(r.before),
+        "daily": [
+            {"date": d.day.isoformat(), "kcal": round(d.kcal), "protein": round(d.protein),
+             "meals": d.meals, "kind": s.kind[d.day],
+             "tone": r.zones.tone(d.kcal, d.goal_kcal) if d.meals else None}
+            for d in r.daily
+        ],
+        "expected": [{"date": d.isoformat(), "kg": kg} for d, kg in s.expected],
+        "total_kcal": r.total_kcal,
+        "categories": [
+            {"key": c.key, "kcal": c.kcal, "days": c.days, "examples": c.examples,
+             "share": round(c.kcal / r.total_kcal, 3) if r.total_kcal else 0.0}
+            for c in r.categories
+        ],
+        "contributors": contributors(r),
+        "checks": {
+            "count": len(r.checks),
+            "kcal": round(sum(abs(c.delta_kcal or 0) for c in r.checks)),
+            "top": [check_json(c, tz, start_h) for c in r.checks[:3]],
         },
     }

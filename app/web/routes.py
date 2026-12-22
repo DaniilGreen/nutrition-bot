@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import re
 import secrets
 import time
 from collections.abc import AsyncIterator
@@ -73,16 +74,25 @@ from app.domain.sessions import GAP
 from app.domain.timeframe import local_date
 from app.domain.value_objects import Density
 from app.domain.zones import zones_json
-from app.web.deps import CurrentAssistant, CurrentScans, CurrentUser, current_user, get_session
+from app.web.deps import (
+    CurrentAssistant,
+    CurrentPeriod,
+    CurrentScans,
+    CurrentUser,
+    current_user,
+    get_session,
+)
 from app.web.errors import ApiError, bad_request, not_found, unavailable
 from app.web.schemas import (
     SCAN_FIELDS,
+    check_json,
     clarify_json,
     goal_json,
     item_json,
     logged_json,
     meal_json,
     overview_json,
+    period_json,
     product_json,
     proposal_json,
     remaining_json,
@@ -1042,6 +1052,57 @@ async def contributions(
             for pid, name, k, t in rows
         ],
     }
+
+
+@router.get("/stats/period")
+async def period(user: CurrentUser, svc: CurrentPeriod, days: int = 30) -> dict[str, Any]:
+    """Новые «Итоги» одним запросом (D-108, MA-INV-91): итог периода против поддержания зон,
+    весы против дневника, прошлый период, категории, слагаемые, «Проверь записи».
+
+    Один ответ, а не восемь: экран собирается целиком, без мигания по частям (MA-INV-32)."""
+    if not 7 <= days <= 120:
+        raise bad_request("bad_range", "Период от 7 до 120 дней.")
+    r = await svc.report(user, days)
+    if r is None:
+        raise not_found("no_goal", "Сначала нужна цель.")
+    return period_json(r, user.timezone, day_start(user.ui_prefs))
+
+
+@router.get("/checks")
+async def checks(user: CurrentUser, svc: CurrentPeriod) -> dict[str, Any]:
+    """«Проверь записи» (D-108): находки правил за 30 дней, без отвеченных."""
+    found = await svc.checks(user)
+    return {
+        "items": [check_json(c, user.timezone, day_start(user.ui_prefs)) for c in found],
+        "kcal": round(sum(abs(c.delta_kcal or 0) for c in found)),
+    }
+
+
+@router.post("/checks/{key}/ok")
+async def check_ok(key: str, user: CurrentUser, svc: CurrentPeriod) -> dict[str, Any]:
+    """«Всё верно»: запомнить и больше не спрашивать. Повтор безвреден — ключ тот же."""
+    if not _CHECK_KEY.fullmatch(key):
+        raise bad_request("bad_key", "Не та находка.")
+    await svc.mark(user, key, "ok")
+    return {"key": key, "verdict": "ok"}
+
+
+@router.post("/checks/{key}/fix")
+async def check_fix(
+    key: str, user: CurrentUser, svc: CurrentPeriod, assistant: CurrentAssistant
+) -> dict[str, Any]:
+    """«Поправить» одним нажатием — только вес позиции, как правка руками (MA-INV-22)."""
+    if not _CHECK_KEY.fullmatch(key):
+        raise bad_request("bad_key", "Не та находка.")
+    done = await svc.fix(user, key)
+    if done is None:
+        raise not_found("check_not_fixable", "Эту находку одним нажатием не поправить.")
+    meal = await assistant.get_meal(user, done.meal_id)
+    return {"key": key, "verdict": "fixed", "grams": done.fix_grams,
+            "meal": meal_json(meal, user.timezone) if meal else None}
+
+
+_CHECK_KEY = re.compile(r"(?:two_days|repeat|grams|cooking|alcohol):\d{1,10}:\d{1,10}")
 
 
 @router.get("/stats/accuracy")

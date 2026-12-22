@@ -24,6 +24,7 @@ from app.infrastructure.db.models import (
     AppSettingORM,
     BodyScanORM,
     BugReportORM,
+    CheckMarkORM,
     ClosedDayORM,
     GoalHistoryORM,
     LlmSpendORM,
@@ -200,6 +201,19 @@ class SqlUserRepo:
         )
         return res.scalar_one_or_none() is not None
 
+    async def check_marks(self, user_id: int) -> dict[str, str]:
+        res = await self._s.execute(
+            select(CheckMarkORM.key, CheckMarkORM.verdict).where(CheckMarkORM.user_id == user_id)
+        )
+        return {k: v for k, v in res.all()}
+
+    async def mark_check(self, user_id: int, key: str, verdict: str) -> None:
+        stmt = pg_insert(CheckMarkORM).values(user_id=user_id, key=key, verdict=verdict)
+        await self._s.execute(stmt.on_conflict_do_update(
+            index_elements=[CheckMarkORM.user_id, CheckMarkORM.key],
+            set_={"verdict": verdict, "marked_at": func.now()},
+        ))
+
     async def list_active(self) -> list[User]:
         res = await self._s.execute(select(UserORM).where(UserORM.is_active.is_(True)))
         return [_user_to_domain(o) for o in res.scalars().all()]
@@ -219,6 +233,14 @@ class SqlProductRepo:
     async def get_by_id(self, product_id: int) -> Product | None:
         orm = await self._s.get(ProductORM, product_id)
         return _product_to_domain(orm) if orm is not None else None
+
+    async def names(self, ids: list[int]) -> dict[int, str]:
+        if not ids:
+            return {}
+        res = await self._s.execute(
+            select(ProductORM.id, ProductORM.display_name).where(ProductORM.id.in_(ids))
+        )
+        return {i: n for i, n in res.all()}
 
     async def create(self, product: Product) -> Product:
         orm = ProductORM(

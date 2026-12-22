@@ -25,6 +25,7 @@ class InMemoryUserRepo:
         self._goals: dict[int, Goal] = {}
         self.history: dict[int, list] = {}
         self.closed: dict[int, set[date]] = {}
+        self.marks: dict[int, dict[str, str]] = {}
         self._seq = 0
 
     async def get_or_create(
@@ -72,6 +73,12 @@ class InMemoryUserRepo:
         if user_id in self._users:
             self._users[user_id].maint_mode = mode
 
+    async def check_marks(self, user_id: int) -> dict[str, str]:
+        return dict(self.marks.get(user_id, {}))
+
+    async def mark_check(self, user_id: int, key: str, verdict: str) -> None:
+        self.marks.setdefault(user_id, {})[key] = verdict
+
     async def closed_days(self, user_id: int) -> list[date]:
         return sorted(self.closed.get(user_id, set()))
 
@@ -101,6 +108,10 @@ class InMemoryProductRepo:
             if p.id == product_id:
                 return p
         return None
+
+    async def names(self, ids: list[int]) -> dict[int, str]:
+        want = set(ids)
+        return {p.id: p.display_name for p in self._by_key.values() if p.id in want}
 
     async def create(self, product: Product) -> Product:
         self._seq += 1

@@ -248,6 +248,21 @@ class ClosedDayORM(Base):
     )
 
 
+class CheckMarkORM(Base):
+    """Ответ на находку «Проверь записи» (D-108): ok — «всё верно», fixed — поправлено."""
+
+    __tablename__ = "check_marks"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)  # kind:meal_id:item_id
+    verdict: Mapped[str] = mapped_column(String(8))
+    marked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class BugReportORM(Base):
     """Репорт о баге (FR-26, D-17): заметка юзера + контекст (последние приёмы)."""
 

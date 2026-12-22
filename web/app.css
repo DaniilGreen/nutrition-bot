@@ -647,3 +647,64 @@ body.kb .composer.ask{bottom:var(--s-3)}
 .fresh{background:var(--tint);border-radius:var(--r-field);margin:0 calc(-1 * var(--s-2));
   padding:0 var(--s-2)}
 .sheet .ghost.danger{color:var(--alert)}
+
+/* ── Итоги (D-108, MA-INV-91): обзор периода и подробности ─────────────── */
+.tot-hero{display:flex;flex-direction:column;gap:var(--s-4)}
+.tot-top{display:flex;flex-wrap:wrap;gap:var(--s-4);align-items:center}
+.tot-ring{position:relative;width:144px;height:144px;flex:none}
+/* ponytail: уже 150 px текст уходит под кольцо — на 320 «поддержании» не влезает рядом */
+.tot-words{flex:1 1 150px;min-width:0;display:flex;flex-direction:column;gap:4px}
+.tot-ring-c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;text-align:center;line-height:1.25}
+.tot-ring-c .num{font-size:var(--f-t1);font-weight:600;letter-spacing:-.5px;line-height:1.1}
+.tot-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-2)}
+.tot-hero .legend{margin-top:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.tot-tip{background:var(--tint);margin-top:var(--s-3);display:flex;flex-direction:column;gap:var(--s-2)}
+.tot-kicker{color:#8FBCDB;text-transform:uppercase;letter-spacing:.6px}
+.tot-link{background:none;border:0;color:var(--accent);font:inherit;font-size:var(--f-body-s);
+  font-weight:600;padding:0;min-height:44px;display:flex;align-items:center;cursor:pointer;text-align:left}
+.tot-h{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s-2);
+  margin-bottom:var(--s-1)}
+.tot-h h2,.tot-h2{margin:0 0 var(--s-1);font-size:var(--f-t3);font-weight:600}
+.tot-check{display:flex;gap:var(--s-3);align-items:center;padding:10px 0;
+  border-bottom:1px solid var(--separator)}
+.tot-check:last-of-type{border-bottom:0}
+.tot-stripe{width:4px;align-self:stretch;border-radius:2px;flex:none}
+.tot-acts{display:flex;flex-wrap:wrap;gap:var(--s-2);margin-top:var(--s-2)}
+.tot-acts .badge{min-height:36px;padding:0 12px;font:inherit;font-size:var(--f-caption);border:0;
+  cursor:pointer}
+.badge.off{background:none;color:var(--text-muted);box-shadow:inset 0 0 0 1px var(--surface-3)}
+.tot-part{display:flex;flex-direction:column;gap:6px;padding:12px 0;width:100%;background:none;
+  border:0;border-bottom:1px solid var(--separator);color:var(--text);font:inherit;text-align:left}
+button.tot-part{cursor:pointer}
+.tot-part:last-child{border-bottom:0}
+.tot-pr{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s-2);min-width:0}
+.tot-bars{position:relative;margin-top:var(--s-2)}
+.tot-bars-in{position:absolute;inset:0;display:flex;gap:1px;align-items:stretch}
+.tot-bar{flex:1 1 0;min-width:0;border:0;padding:0;background:transparent;border-radius:4px;
+  display:flex;flex-direction:column;justify-content:flex-end;align-items:center;cursor:pointer}
+.tot-bar span{display:block;width:min(70%,12px);border-radius:2px 2px 0 0}
+.tot-bar span + span{border-radius:0}
+.tot-bar[aria-pressed="true"]{background:rgba(94,154,193,.18)}
+.tot-band{position:absolute;left:0;right:0;border-radius:2px}
+.tot-goal{position:absolute;left:0;right:0;border-top:1px dashed var(--line)}
+.tot-axis{display:flex;justify-content:space-between;margin-top:var(--s-1)}
+.tot-sel{display:flex;align-items:center;justify-content:space-between;gap:var(--s-3);
+  background:var(--surface-2);border-radius:var(--r-field);padding:6px 8px 6px 14px;margin-top:var(--s-3)}
+.tot-cmp{width:100%;border-collapse:separate;border-spacing:0;font-size:var(--f-body-s)}
+.tot-where{display:flex;flex-direction:column;gap:10px;width:100%;margin-top:var(--s-3);border:0;
+  color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.tot-stack{display:flex;height:10px;border-radius:5px;overflow:hidden;gap:2px;background:var(--surface-3)}
+.tot-stack i{display:block;height:100%}
+.tot-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-2)}
+.tot-back{background:none;border:0;color:var(--accent);font:inherit;font-size:var(--f-body);
+  padding:0 4px;min-height:44px;cursor:pointer;margin-bottom:var(--s-2)}
+.tot-rule{display:flex;gap:var(--s-3);padding:10px 0;border-top:1px solid var(--separator);
+  color:var(--text-muted);font-size:var(--f-body-s)}
+.tot-rule b.num{flex:none;width:22px;height:22px;border-radius:50%;background:var(--surface-3);
+  color:var(--text);display:flex;align-items:center;justify-content:center;font-size:var(--f-caption)}
+.tot-rule.on{color:var(--text)}
+.tot-rule.on b.num{background:var(--accent);color:#000}
+/* потолок строк «имя — число» на широком окне (web/responsive.md, пятая поломка) */
+.tot-check,.tot-sel,.tot-cmp,.tot-weight .composer,.tot-weight #wrows{max-width:560px}
+.tot-check[aria-busy]{opacity:.6}

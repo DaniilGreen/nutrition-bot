@@ -162,7 +162,6 @@ async def test_поддержание_лучший_источник() -> None:
 async def test_ассистент_берёт_поддержание_у_замеров() -> None:
     """AC-322: Assistant.zones — один вход; нет сервиса замеров — поддержание из цели."""
     from app.application.assistant import Assistant
-
     from app.domain import maintenance as maint
 
     m = maint.choose(maint.body_estimate(2740, "energy", 170), None, None)

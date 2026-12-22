@@ -233,6 +233,14 @@ class StatsService:
         meals = await self._meals.list_between(user_id, start, end)
         return sum_macros(m.totals for m in meals)
 
+    async def meals_by_days(self, user: User, first: date, last: date) -> list[Meal]:
+        """Приёмы за местные дни [first, last] одним запросом (D-108: итог периода)."""
+        start_h = day_start(user.ui_prefs)
+        zone = ZoneInfo(user.timezone)
+        lo = datetime(first.year, first.month, first.day, start_h, tzinfo=zone)
+        hi = datetime(last.year, last.month, last.day, start_h, tzinfo=zone) + timedelta(days=1)
+        return await self._meals.list_between(_require_id(user), lo, hi)
+
     async def kcal_by_day(
         self, user: User, first: date, last: date
     ) -> dict[date, float]:

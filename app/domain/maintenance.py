@@ -155,7 +155,8 @@ def demo() -> None:
     body = body_estimate(2740, "energy", 170)
     tr = Trend(7, 30, 37, 2192, -0.03, Estimate(2227, 186, "trend"))
     m = choose(body, tr, None)
-    assert m is not None and (m.kcal, m.source, m.diverged, m.mode) == (2227, "trend", True, "trend")
+    assert m is not None
+    assert (m.kcal, m.source, m.diverged, m.mode) == (2227, "trend", True, "trend")
     assert m.gap_sigma == 252 and m.thresholds == (504, 378), m  # назад к смеси — при < 1,5σ
     # Сошлись: смесь по обратным дисперсиям ближе к точному источнику.
     near = choose(body, Trend(8, 27, 26, 2400, 0.0, Estimate(2600, 186, "trend")), None)

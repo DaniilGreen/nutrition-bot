@@ -86,6 +86,7 @@ from app.domain.duplicates import Candidate, group
 from app.domain.energy import FULL_DAY_SHARE
 from app.domain.goals import Goal, Remaining, in_goal, remaining
 from app.domain.inedible import edible_grams, edible_name
+from app.domain.maintenance import Maintenance
 from app.domain.menu import MenuLine
 from app.domain.menu import misread as menu_misread
 from app.domain.menu import picked as menu_picked
@@ -517,6 +518,16 @@ class Assistant:
 
     async def current_goal(self, user: User) -> Goal:
         return await self._stats.current_goal(user)
+
+    async def maintenance(self, user: User) -> Maintenance | None:
+        """Поддержание и его источники (D-107) — для экрана «Почему 2 216»."""
+        return await self._scans.maintenance(user) if self._scans is not None else None
+
+    async def meals_by_days(self, user: User, first: date, last: date) -> list[Meal]:
+        return await self._stats.meals_by_days(user, first, last)
+
+    async def goals_by_day(self, user: User, days: list[date]) -> dict[date, float]:
+        return await self._stats.goals_by_day(user, days)
 
     async def zones(self, user: User, goal: Goal | None = None) -> Zones | None:
         """Зоны калорий дня (D-106): жиросжигание / поддержание / набор вокруг поддержания

@@ -576,3 +576,24 @@ async def test_два_параллельных_слияния_сливают_о�
             await s4.execute(sa_delete(UserORM).where(UserORM.telegram_id == 9799001))
             await s4.commit()
         await engine.dispose()
+
+
+async def test_отметки_проверок_и_режим_поддержания(session):
+    """D-108, D-107: «Всё верно» — upsert по ключу; режим поддержания и имена продуктов —
+    на живой базе."""
+    u = await _user(session, 900031)
+    users = SqlUserRepo(session)
+    await users.mark_check(u.id, "grams:12:120", "ok")
+    await users.mark_check(u.id, "grams:12:120", "fixed")   # повтор ключа — смена ответа
+    await users.mark_check(u.id, "alcohol:13:0", "ok")
+    assert await users.check_marks(u.id) == {"grams:12:120": "fixed", "alcohol:13:0": "ok"}
+    other = await _user(session, 900032)
+    assert await users.check_marks(other.id) == {}
+    await users.set_maint_mode(u.id, "trend")
+    again = await users.get_or_create(
+        telegram_id=u.telegram_id, name=u.name, locale="ru", timezone=u.timezone
+    )
+    assert again.maint_mode == "trend"
+    p = await _product(session, "test_d108_rice", "Рис отварной")
+    assert await SqlProductRepo(session).names([p.id, 10**9]) == {p.id: "Рис отварной"}
+    assert await SqlProductRepo(session).names([]) == {}

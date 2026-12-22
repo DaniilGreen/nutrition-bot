@@ -110,6 +110,12 @@ class FakeContainer:
             self.products,
         )
 
+    def period_for(self, session):
+        from app.application.period import PeriodService
+
+        assistant, users = self.assistant_for(session)
+        return PeriodService(assistant, users, self.products)
+
     def assistant_for(self, session):
         """Сигнатура та же, что у настоящего Container: (Assistant, UserRepo).
         Настоящий ассистент, а не None — иначе первый же эндпоинт, который его
