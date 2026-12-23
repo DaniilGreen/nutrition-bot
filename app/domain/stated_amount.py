@@ -31,13 +31,36 @@ _RE = re.compile(
     re.IGNORECASE,
 )
 
+# D-118: состав — не порция. «жирность 3.9 г/100 мл», «белки 33 г, клетчатка 33 г на 100 г».
+_AMOUNT = r"\d{1,4}(?:[.,]\d{1,3})?\s*(?:мл|ml|гр|г|g)"
+_PER_100 = r"(?:/|\bна|\bв|\bper)\s*100\s*(?:мл|ml|гр|г|g)\b"
+_RATIO = re.compile(rf"{_AMOUNT}\s*/\s*100\s*(?:мл|ml|гр|г|g)\b", re.IGNORECASE)
+_PER = re.compile(_PER_100, re.IGNORECASE)
+_NUTRIENT = re.compile(
+    r"\b(?:бел(?:ок|к)|жир|углевод|клетчатк|сахар|сол[ьи]|protein|fat|carb|sugar|fib)\w*"
+    rf"[\s:—-]*{_AMOUNT}\b", re.IGNORECASE)
+_KCAL = re.compile(r"ккал|kcal|калор", re.IGNORECASE)
+
+
+def _without_composition(name: str) -> str:
+    """Имя без состава на 100 г. Скобки — отдельная часть: «сахар 10 г (400 ккал на 100 г)» —
+    это 10 г. «На 100 г» без нутриента и ккал рядом — обычный вес («творог на 100 г»)."""
+    parts = []
+    for part in re.split(r"[()]", name):
+        clean = _RATIO.sub(" ", part)
+        if _PER.search(clean) and (_NUTRIENT.search(clean) or _KCAL.search(clean)):
+            clean = _PER.sub(" ", _NUTRIENT.sub(" ", clean))
+        parts.append(clean)
+    return " ".join(parts)
+
+
 # Разумные пределы одной позиции: ниже — приправа, выше — опечатка.
 MIN_G, MAX_G = 1.0, 5000.0
 
 
 def stated_grams(name: str) -> float | None:
     """Вес в граммах, названный в строке. None — если не назван или невероятен."""
-    for num, unit in _RE.findall(name or ""):
+    for num, unit in _RE.findall(_without_composition(name or "")):
         grams = float(num.replace(",", ".")) * _UNITS[unit.lower()]
         if MIN_G <= grams <= MAX_G:
             return round(grams, 1)
@@ -102,6 +125,17 @@ def demo() -> None:
     # Единица обязательна: «03» без единицы разбирать нельзя, это догадка.
     assert stated_grams("Пиво Сайгон 03") is None
     assert stated_grams("яйца 2") is None
+
+    # D-118: состав на 100 г — не порция, но вес рядом с ним — порция.
+    assert stated_grams("молоко свежее коровье 100% (жирность 3.9 г/100 мл)") is None
+    assert stated_grams("протеиновый батончик (белки 33 г, клетчатка 33 г на 100 г)") is None
+    assert stated_grams("йогурт (46 ккал на 100 г)") is None
+    assert stated_grams("пиво (225 г, 46 ккал на 100 г)") == 225
+    assert stated_grams("Пиво 225 г. На 100 г: калорий 46, углеводы 5") == 225
+    assert stated_grams("сахар 10 г (400 ккал на 100 г)") == 10
+    assert stated_grams("сахар 10 г") == 10
+    assert stated_grams("творог на 100 г") == 100
+    assert stated_grams("яичный белок 90 г") == 90
 
     # Невероятное отбрасываем, а не записываем.
     assert stated_grams("сахар 0.2 г") is None      # ниже порога

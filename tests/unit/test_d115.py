@@ -182,6 +182,20 @@ async def test_ac366_с_этикетки_вес_вводит_человек_им
     assert logged.meal.items[0].grams == 30
 
 
+async def test_ac380_состав_в_имени_не_вес_порции():
+    """D-118: «белки 33 г, клетчатка 33 г на 100 г» — состав; порция — штука каталога 60 г."""
+    name = "протеиновый батончик (белки 33 г, клетчатка 33 г на 100 г)"
+    answer = _meal(_item(name, "protein_bar", 55, unit=Unit.PIECE, quantity=1, unit_weight_g=55,
+                         kcal=314, p=33, f=11, c=3.7))
+    bar = _product("protein_bar", name, unit_weight_g=60)
+    assert await _grams(answer, "протеиновый батончик", products=[bar]) == [60]
+
+
+async def test_ac380_вес_рядом_с_составом_остаётся_весом():
+    answer = _meal(_item("пиво (225 г, 46 ккал на 100 г)", "beer", 330, **BEER))
+    assert await _grams(answer, "пиво 225 г, 46 ккал на 100 г") == [225]
+
+
 # --- AC-367: слово размера старше веса штуки из каталога -----------------------------------
 
 
