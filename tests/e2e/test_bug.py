@@ -60,3 +60,29 @@ async def test_report_bug_noop_without_repo() -> None:
     )
     user = await users.get_or_create(telegram_id=1, name="t", locale="ru", timezone="UTC")
     await assistant.report_bug(user, "тест")  # не должно бросить
+
+
+async def test_report_bug_puts_replied_meal_first() -> None:
+    """FR-26.1: ответ «баг …» на карточку — этот приём первым, даже если он уже не из последних."""
+    users, products = InMemoryUserRepo(), InMemoryProductRepo()
+    meals, weights, bugs = InMemoryMealRepo(), InMemoryWeightRepo(), InMemoryBugRepo()
+
+    def clock() -> datetime:
+        return FIXED
+
+    assistant = Assistant(
+        StubNlu(_chicken(165)), products, MealService(products, meals, clock),
+        WeightService(weights, clock), StatsService(meals, users, Goal(2000, 150, 65, 250), clock),
+        None, bugs,
+    )
+    user = await users.get_or_create(telegram_id=1, name="t", locale="ru", timezone="UTC")
+    first = await assistant.process(user, "курица 250 грамм")
+    await assistant.process(user, "курица 100 грамм")
+    await assistant.report_bug(user, "баг", meal_id=first.meal.id)
+    context = bugs.reports[0]["context"]
+    assert context[0]["meal_id"] == first.meal.id and context[0]["replied"] is True
+    assert [c["meal_id"] for c in context].count(first.meal.id) == 1
+    assert not any(c["replied"] for c in context[1:])
+
+    await assistant.report_bug(user, "баг", meal_id=999)  # чужой или удалённый приём
+    assert not any(c["replied"] for c in bugs.reports[1]["context"])

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Literal, TypeVar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiogram import Bot, F, Router
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
@@ -164,6 +165,8 @@ from app.bot.widgets import goal as widgets_goal
 from app.bot.widgets import live as widgets_live
 from app.bot.widgets import meal as widgets_meal
 from app.bot.widgets import week as widgets_week
+from app.config import get_settings
+from app.domain.bug_words import bug_text
 from app.domain.goals import (
     Goal,
     Remaining,
@@ -711,7 +714,16 @@ async def _show_frequent(message: Message, app_user: User, assistant: Assistant)
 
 
 _BUG_PROMPT = "🐛 Опиши, что не так — одним сообщением. Приложу последние записи."
-_BUG_DONE = "🐛 Спасибо! Записал багрепорт и последние записи — гляну."
+_BUG_DONE = "Записал багрепорт и последние записи"
+
+
+def _auto_bug(user: User) -> bool:
+    """Чьи репорты разбирает помощник малинки (FR-26.1, `BUG_USERS`)."""
+    return widgets_live.enabled(user, get_settings().bug_users)
+
+
+def _bug_thanks(user: User, what: str = _BUG_DONE) -> str:
+    return f"🐛 Спасибо! {what}" + (". Починим — напишу сюда." if _auto_bug(user) else " — гляну.")
 
 
 @router.message(Command("bug"))
@@ -730,7 +742,7 @@ async def cmd_bug(
         return
     await assistant.report_bug(app_user, note)
     await session.commit()
-    await message.answer(_BUG_DONE)
+    await message.answer(_bug_thanks(app_user))
 
 
 @router.message(F.text == BTN_BUG)
@@ -793,7 +805,7 @@ async def on_bug_note(
     await state.clear()
     await assistant.report_bug(app_user, message.text or "")
     await session.commit()
-    await message.answer(_BUG_DONE)
+    await message.answer(_bug_thanks(app_user))
 
 
 @router.message(MealStates.awaiting_bug, F.photo)
@@ -810,7 +822,7 @@ async def on_bug_photo(
     note = (message.caption or "").strip() or "[скриншот без описания]"
     await assistant.report_bug(app_user, f"{note}\n[скриншот file_id={fid}]")
     await session.commit()
-    await message.answer("🐛 Спасибо! Скриншот и последние записи сохранил — гляну.")
+    await message.answer(_bug_thanks(app_user, "Скриншот и последние записи сохранил"))
 
 
 @router.message(MealStates.awaiting_bug, F.voice)
@@ -831,7 +843,50 @@ async def on_bug_voice(
     note = (transcript or "").strip() or "[голос не распознан]"
     await assistant.report_bug(app_user, f"🎤 {note}\n[file_id={fid}]")
     await session.commit()
-    await message.answer("🐛 Спасибо! Голосовой багрепорт расшифровал и записал — гляну.")
+    await message.answer(_bug_thanks(app_user, "Голосовой багрепорт расшифровал и записал"))
+
+
+async def _bug_by_word(
+    message: Message, said: str, note: str, app_user: User, assistant: Assistant,
+    session: AsyncSession, state: FSMContext,
+) -> None:
+    """FR-26.1: «баг …» словами или голосом. Открытый вопрос бота не снимаем: жалоба — не ответ
+    на него. Одно слово «баг» — как `/bug`: спросить, что не так."""
+    if not bug_text(said):
+        await state.set_state(MealStates.awaiting_bug)
+        await message.answer(_BUG_PROMPT)
+        return
+    await assistant.report_bug(app_user, note, meal_id=_replied_meal(message))
+    await session.commit()
+    await message.answer(_bug_thanks(app_user))
+
+
+# Ниже `awaiting_bug` (там текст — уже описание), но выше остальных состояний: «баг …» в ответ на
+# «сколько грамм?» — репорт, а не вес. Не из BUG_USERS — SkipHandler: сообщение идёт дальше.
+@router.message(F.text.func(lambda t: bug_text(t) is not None))
+async def on_bug_word(
+    message: Message, app_user: User, assistant: Assistant, session: AsyncSession,
+    state: FSMContext,
+) -> None:
+    if not _auto_bug(app_user):
+        raise SkipHandler
+    text = message.text or ""
+    await _bug_by_word(message, text, text, app_user, assistant, session, state)
+
+
+@router.message(F.photo, F.caption.func(lambda t: bug_text(t) is not None))
+async def on_bug_caption(
+    message: Message, app_user: User, assistant: Assistant, session: AsyncSession,
+    state: FSMContext,
+) -> None:
+    if not _auto_bug(app_user):
+        raise SkipHandler
+    fid = message.photo[-1].file_id if message.photo else ""
+    await assistant.report_bug(
+        app_user, f"{message.caption}\n[скриншот file_id={fid}]", meal_id=_replied_meal(message)
+    )
+    await session.commit()
+    await message.answer(_bug_thanks(app_user, "Скриншот и последние записи сохранил"))
 
 
 # --- FSM-вводы (ввод чисел в конкретных состояниях) ----------------------------
@@ -1304,6 +1359,10 @@ async def on_voice(
         return
 
     await message.answer(f"🎤 Распознал: «{escape(transcript, quote=False)}»")
+    if _auto_bug(app_user) and bug_text(transcript) is not None:  # FR-26.1
+        note = f"🎤 {transcript.strip()}\n[file_id={message.voice.file_id}]"
+        await _bug_by_word(message, transcript, note, app_user, assistant, session, state)
+        return
     await _send_typing(message)
     # FR-45 (б, в): явный вопрос — ассистенту до разбора, иначе разбор запишет фантомный приём.
     if coach_chat.direct(app_user.id, transcript) and await _to_coach(

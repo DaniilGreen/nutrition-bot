@@ -6,15 +6,16 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.application.entities import Meal, MealItem, Product, User
 from app.domain.body_scan import BodyScan
 from app.domain.goals import Goal
 from app.domain.value_objects import Density, Macros
-from app.infrastructure.db.models import MealORM
+from app.infrastructure.db.models import BugReportORM, MealORM
 from app.infrastructure.db.repositories import (
     SqlBodyScanRepo,
+    SqlBugRepo,
     SqlMealRepo,
     SqlProductRepo,
     SqlUserRepo,
@@ -743,3 +744,22 @@ async def test_происхождение_веса_и_журнал_правок_
     await products.set_unit_weight(roll.id, None)
     session.expire_all()
     assert (await products.get_by_id(roll.id)).unit_weight_g is None
+
+
+async def test_репорт_находит_чат_автора_и_закрывается(session):
+    """FR-26.2: ответ уходит автору репорта, отметка видна следующему вызову."""
+    user = await SqlUserRepo(session).get_or_create(
+        telegram_id=990_026, name="t", locale="ru", timezone="UTC"
+    )
+    repo = SqlBugRepo(session)
+    await repo.add(user_id=user.id, note="баг, не тот день", context=None)
+    bug_id = (await session.execute(
+        select(BugReportORM.id).where(BugReportORM.user_id == user.id)
+    )).scalar_one()
+    found = await repo.get(bug_id, lock=True)
+    assert found is not None and found.telegram_id == 990_026 and found.resolved_at is None
+    at = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
+    await repo.resolve(bug_id, at)
+    again = await repo.get(bug_id)
+    assert again is not None and again.resolved_at == at
+    assert await repo.get(-1) is None

@@ -165,13 +165,19 @@ class Assistant:
         # зоны берут поддержание из цели.
         self._scans = scans
 
-    async def report_bug(self, user: User, note: str) -> None:
-        """FR-26: сохранить багрепорт + контекст последних приёмов юзера (для дебага)."""
+    async def report_bug(self, user: User, note: str, *, meal_id: int | None = None) -> None:
+        """FR-26: сохранить багрепорт + контекст последних приёмов юзера (для дебага).
+        `meal_id` — приём, на карточку которого ответили: он первым и с пометкой (FR-26.1)."""
         if self._bug is None or user.id is None:
             return
         recent = await self._meals.recent(user, 10)
-        context = [
+        replied = await self._meals.get(user, meal_id) if meal_id is not None else None
+        if replied is not None:
+            recent = [replied, *(m for m in recent if m.id != replied.id)]
+        context: list[dict[str, object]] = [
             {
+                "meal_id": m.id,
+                "replied": replied is not None and m.id == replied.id,
                 "raw_input": m.raw_input,
                 "input_type": m.input_type,
                 "eaten_at": m.eaten_at.isoformat(),

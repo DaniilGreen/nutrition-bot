@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import case, delete, func, select, update
@@ -972,6 +973,14 @@ class SqlMealRepo:
         return meal
 
 
+@dataclass(frozen=True)
+class BugFound:
+    id: int
+    telegram_id: int
+    note: str
+    resolved_at: datetime | None
+
+
 class SqlBugRepo:
     def __init__(self, session: AsyncSession) -> None:
         self._s = session
@@ -981,6 +990,27 @@ class SqlBugRepo:
     ) -> None:
         self._s.add(BugReportORM(user_id=user_id, note=note, context=context))
         await self._s.flush()
+
+    async def get(self, bug_id: int, *, lock: bool = False) -> BugFound | None:
+        """Репорт и чат его автора (FR-26.2). `lock` держит строку до конца транзакции: два
+        ответа на один репорт не уйдут."""
+        stmt = (
+            select(BugReportORM, UserORM.telegram_id)
+            .join(UserORM, UserORM.id == BugReportORM.user_id)
+            .where(BugReportORM.id == bug_id)
+        )
+        if lock:
+            stmt = stmt.with_for_update(of=BugReportORM)
+        row = (await self._s.execute(stmt)).one_or_none()
+        if row is None:
+            return None
+        orm, telegram_id = row
+        return BugFound(orm.id, telegram_id, orm.note, orm.resolved_at)
+
+    async def resolve(self, bug_id: int, at: datetime) -> None:
+        await self._s.execute(
+            update(BugReportORM).where(BugReportORM.id == bug_id).values(resolved_at=at)
+        )
 
 
 _SCAN_COLUMNS = (
