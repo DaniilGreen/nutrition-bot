@@ -62,9 +62,9 @@ from app.domain.plausibility import (
     is_alcoholic,
     vet_macros,
 )
-from app.domain.portions import GramsResolution, resolve_grams
+from app.domain.portions import GramsResolution, resolve_grams, size_overrides_catalog
 from app.domain.prefs import day_start
-from app.domain.stated_amount import stated_grams
+from app.domain.stated_amount import stated_grams, stated_total
 from app.domain.timeframe import day_bounds_utc
 from app.domain.value_objects import ZERO_MACROS, Density, Macros, sum_macros
 
@@ -77,6 +77,26 @@ _CORRECTION_LOOKBACK = 10  # сколько недавних записей пр
 # FR-39.2: «2 курицы в лаваше», «курица в лаваше 2 шт». Только 1–2 цифры: «… 150 г» — вес, не штуки.
 _COUNT_RE = re.compile(r"(?:^|(?<=\s))(\d{1,2})\s*(?:шт\.?)?(?=\s|$)")
 _MAX_TIMES = 10  # больше — скорее опечатка, чем десять порций за раз
+# D-115.5: окно, в котором та же запись — дубль, а не вторая порция. Разбор (текст, голос,
+# фото): тот же текст дважды за полминуты никто не шлёт нарочно. Быстрая запись тапом:
+# вторая порция законна, поэтому окно — как у стража двойного тапа в боте (FR-40).
+DUP_WINDOW_S = 30.0
+DUP_TAP_S = 5.0
+
+
+def _same_items(a: Meal, b: Meal) -> bool:
+    """Тот же состав до грамма и калории. Калории — чтобы запись после правки плотности
+    продукта («поправил и записал заново») не сошла за дубль прежней."""
+
+    def key(m: Meal) -> list[tuple[str, float, int | None, float]]:
+        return [
+            (i.name_snapshot, round(i.grams, 1), i.product_id, round(i.macros.kcal, 1))
+            for i in m.items
+        ]
+
+    return key(a) == key(b)
+
+
 class MealService:
     def __init__(self, products: ProductRepo, meals: MealRepo, clock: Clock = utcnow) -> None:
         self._products = products
@@ -105,7 +125,35 @@ class MealService:
             totals=sum_macros(item.macros for item in items),
             estimated=estimated,
         )
+        if raw_input.strip():
+            twin = await self._twin(meal, DUP_WINDOW_S)
+            if twin is not None:
+                return twin
         return await self._meals.add(meal)
+
+    async def _twin(
+        self, meal: Meal, within_s: float, *, skip_id: int | None = None
+    ) -> Meal | None:
+        """D-115.5: та же запись, сделанная только что, — её и вернём вместо второй.
+
+        Найдено три дубля за месяц: быстрая запись через 2 с (+300 ккал), тот же текст через
+        16 с, тот же голос через 11 с. «Та же» — тот же способ ввода, тот же текст и тот же
+        состав до грамма; другой день, вес или текст — обычная запись. Сравниваем `eaten_at`:
+        он от тех же часов, что и у новой записи, и несёт день («вчера» дважды — тоже дубль).
+        ponytail: два запроса в один миг проскочат оба — второй не видит незафиксированную
+        запись первого; найденные дубли шли через секунды. Путь — замок на человека.
+        """
+        start = meal.eaten_at - timedelta(seconds=within_s)
+        end = meal.eaten_at + timedelta(seconds=1)
+        for old in reversed(await self._meals.list_between(meal.user_id, start, end)):
+            if (
+                old.id != skip_id
+                and old.input_type == meal.input_type
+                and old.raw_input == meal.raw_input
+                and _same_items(old, meal)
+            ):
+                return replace(old, duplicate=True)  # копия: пометка живёт один ответ
+        return None
 
     async def _build_items(
         self, parsed: ParsedMessage, raw_input: str
@@ -232,7 +280,8 @@ class MealService:
         )
 
     async def repeat(
-        self, user: User, meal_id: int, *, day_offset: int = 0, times: int = 1
+        self, user: User, meal_id: int, *, day_offset: int = 0, times: int = 1,
+        twin_s: float | None = None,
     ) -> Meal | None:
         """Тот же приём ещё раз: тот же вес, тот же снапшот КБЖУ, текущее время. Без LLM.
 
@@ -254,28 +303,35 @@ class MealService:
             latest = await self._meals.latest_by_template(user_id, template)
             if latest is None or latest.id != src.id:
                 template = None
-        return await self._meals.add(
-            Meal(
-                user_id=user_id,
-                eaten_at=self._clock() + timedelta(days=max(-30, min(7, day_offset))),
-                input_type=src.input_type,
-                raw_input=src.raw_input,
-                items=[
-                    MealItem(
-                        name_snapshot=it.name_snapshot,
-                        grams=round(it.grams * times, 1),
-                        macros=_times(it.macros, times),
-                        product_id=it.product_id,
-                        is_estimate=it.is_estimate,
-                    )
-                    for it in src.items
-                ],
-                source_confidence=src.source_confidence,
-                template_name=template,
-                totals=_times(src.totals, times),
-                estimated=src.estimated,
-            )
+        meal = Meal(
+            user_id=user_id,
+            eaten_at=self._clock() + timedelta(days=max(-30, min(7, day_offset))),
+            input_type=src.input_type,
+            raw_input=src.raw_input,
+            items=[
+                MealItem(
+                    name_snapshot=it.name_snapshot,
+                    grams=round(it.grams * times, 1),
+                    macros=_times(it.macros, times),
+                    product_id=it.product_id,
+                    is_estimate=it.is_estimate,
+                )
+                for it in src.items
+            ],
+            source_confidence=src.source_confidence,
+            template_name=template,
+            totals=_times(src.totals, times),
+            estimated=src.estimated,
         )
+        # D-115.5: страж — только когда повтор пришёл текстом (`repeat_template`): там тот же
+        # текст и есть то же действие. У кнопки действие — сама кнопка: два одинаковых кофе
+        # из вчера, повторённые подряд, — две записи, и по составу их от двойного тапа не
+        # отличить. Двойной тап ловит тот, кто знает кнопку: `_write_once` в боте, ключ в аппке.
+        if twin_s is not None:
+            twin = await self._twin(meal, twin_s, skip_id=src.id)
+            if twin is not None:
+                return twin
+        return await self._meals.add(meal)
 
     async def repeat_item(
         self, user: User, meal_id: int, item_id: int, *,
@@ -295,26 +351,25 @@ class MealService:
         k = grams / it.grams if grams and it.grams > 0 else 1.0
         m = it.macros
         macros = Macros(m.kcal * k, m.protein * k, m.fat * k, m.carb * k).rounded(1)
-        return await self._meals.add(
-            Meal(
-                user_id=user_id,
-                eaten_at=self._clock() + timedelta(days=max(-30, min(7, day_offset))),
-                input_type=src.input_type,
-                raw_input=it.name_snapshot,
-                items=[
-                    MealItem(
-                        name_snapshot=it.name_snapshot,
-                        grams=round(it.grams * k, 1),
-                        macros=macros,
-                        product_id=it.product_id,
-                        is_estimate=it.is_estimate,
-                    )
-                ],
-                source_confidence=src.source_confidence,
-                totals=macros,
-                estimated=it.is_estimate,
-            )
+        meal = Meal(
+            user_id=user_id,
+            eaten_at=self._clock() + timedelta(days=max(-30, min(7, day_offset))),
+            input_type=src.input_type,
+            raw_input=it.name_snapshot,
+            items=[
+                MealItem(
+                    name_snapshot=it.name_snapshot,
+                    grams=round(it.grams * k, 1),
+                    macros=macros,
+                    product_id=it.product_id,
+                    is_estimate=it.is_estimate,
+                )
+            ],
+            source_confidence=src.source_confidence,
+            totals=macros,
+            estimated=it.is_estimate,
         )
+        return await self._meals.add(meal)
 
     async def contributions(
         self, user_id: int, *, days: int, limit: int, by: str = "kcal"
@@ -375,7 +430,9 @@ class MealService:
             source_confidence=1.0,
             totals=macros,
         )
-        return await self._meals.add(meal)
+        # D-115.5: двойной тап по чипу. Тут состав и есть действие: чип — это продукт и вес.
+        twin = await self._twin(meal, DUP_TAP_S)
+        return twin or await self._meals.add(meal)
 
     async def adjust_item(
         self, user: User, meal_id: int, item_id: int, new_grams: float
@@ -578,7 +635,16 @@ class MealService:
         src = await self._meals.latest_by_template(_require_id(user), name.strip())
         if src is None or src.id is None:
             return None
-        return await self.repeat(user, src.id, day_offset=day_offset, times=times)
+        # D-115.5: имя набора пришло текстом дважды. Первый повтор сам стал самым свежим
+        # приёмом с этим именем, поэтому дубль здесь — сам `src`, записанный только что.
+        gap = (
+            self._clock() + timedelta(days=max(-30, min(7, day_offset))) - src.eaten_at
+        ).total_seconds()
+        if times == 1 and 0 <= gap <= DUP_WINDOW_S:
+            return replace(src, duplicate=True)
+        return await self.repeat(
+            user, src.id, day_offset=day_offset, times=times, twin_s=DUP_WINDOW_S
+        )
 
     async def log_set(
         self, user: User, name: str, picks: list[SetPick], *, update: bool, day_offset: int = 0
@@ -1005,17 +1071,32 @@ def _grams_for(parsed_item: ParsedItem, product: Product) -> float:
     Шаг «явный вес»: объём или вес, названный прямо в имени, старше любой оценки модели. Реальный
     случай — «Пиво Сайгон 0.3 л» записалось как 500 г: модель поставила объём в имя, а граммовку
     взяла свою «кружку пива», и цифра вышла вдвое больше названной."""
-    said = stated_grams(parsed_item.name)
-    if said is not None and said != parsed_item.grams:
+    # D-115.1: число в имени — вес одной штуки, если модель это подтверждает («Два пива
+    # Сайгон 0.33» → 660 г, а не 330). Названное старше и веса штуки из каталога.
+    # С этикетки имя — название товара («батончик Milka, 60 г»), а вес ввёл человек: съел
+    # половину — это 30 г, и число из имени его перебивать не должно.
+    said = None if parsed_item.from_label else stated_total(
+        parsed_item.name,
+        quantity=parsed_item.quantity,
+        model_grams=parsed_item.grams,
+        piece_g=(parsed_item.unit_weight_g, product.unit_weight_g),
+        counted=parsed_item.unit in (Unit.PIECE, Unit.PORTION),
+    )
+    if said is not None:
         resolution = GramsResolution(grams=said, assumed=False)
     else:
+        # D-115.2: «2 больших бургера» — вес штуки общего каталога («бургер» 150 г) описывает
+        # другую штуку; модель дала свой вес — он и главнее.
+        own_piece = parsed_item.unit_weight_g and size_overrides_catalog(
+            parsed_item.name, product.display_name
+        )
         resolution = resolve_grams(
             unit=parsed_item.unit.value,
             quantity=parsed_item.quantity,
             grams_estimate=parsed_item.grams,
             portion_hint=parsed_item.portion_hint,
             parsed_unit_weight_g=parsed_item.unit_weight_g,
-            product_unit_weight_g=product.unit_weight_g,
+            product_unit_weight_g=None if own_piece else product.unit_weight_g,
             product_default_portion_g=product.default_portion_g,
             product_portion_sizes=product.portion_sizes,
             parsed_portion_sizes=parsed_item.portion_options,

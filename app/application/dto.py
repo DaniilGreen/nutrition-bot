@@ -54,6 +54,7 @@ class ParsedItem:
     from_label: bool = False  # FR-27: КБЖУ прочитаны с фото этикетки → точные, пин source="label"
     serving_g: float | None = None  # FR-27: вес одной порции с этикетки (кнопка «1 порция»)
     label_photo_id: str | None = None  # FR-27: Telegram file_id фото этикетки (храним у продукта)
+    energy_kj: float | None = None  # D-115.4: кДж на 100 г с этикетки — улика «в ккал попали кДж»
     # FR-34.3: вес ЭТОЙ позиции фото на глаз — человек не назвал ни тарелку, ни её саму.
     weight_guessed: bool = False
     # D-111: день ЭТОЙ позиции, когда сообщение про разные дни; None — как у сообщения.

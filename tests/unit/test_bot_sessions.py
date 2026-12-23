@@ -341,7 +341,7 @@ async def test_кнопки_карточек_слитых_записей_нич�
     before = [(i.id, i.grams) for i in merged.items]
     old = burger[2]
     rep = _callback(f"meal_repeat:{old.id}")
-    await handlers.on_meal_repeat(rep, w.user, w.assistant)
+    await handlers.on_meal_repeat(rep, w.user, w.assistant, AsyncMock())
     assert _sent(rep.message) == [GONE]
     for handler, data in [
         (handlers.on_meal_undo, f"meal_undo:{old.id}"),

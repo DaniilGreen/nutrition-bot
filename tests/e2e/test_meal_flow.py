@@ -144,8 +144,8 @@ async def test_today_meals_shows_all_today() -> None:
     # багрепорт #12: пикер отмены показывает ВСЕ сегодняшние приёмы, не последние 5
     assistant, users, _ = _build(StubNlu(_chicken(150), _chicken(160), _chicken(170)))
     user = await _new_user(users)
-    for _ in range(3):
-        await assistant.process(user, "курица 250")
+    for n in range(3):  # текст разный: тот же текст в ту же секунду — дубль (D-115.5)
+        await assistant.process(user, f"курица 250, раз {n}")
     today = await assistant.today_meals(user)
     assert len(today.meals) == 3
 

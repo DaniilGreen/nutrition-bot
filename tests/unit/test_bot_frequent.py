@@ -301,6 +301,8 @@ async def test_двойной_тап_пишет_один_раз_и_говори�
     assert len(meals._meals) == 1
     assert "Уже записал" in _sent(second)[0]
     clock[0] += handlers.TAP_WINDOW_S + 1  # позже окна — это вторая порция, она законна
+    # У сервиса свой страж и настоящие часы (D-115.5): отодвигаем запись, будто время прошло.
+    meals._meals[-1].eaten_at -= timedelta(seconds=handlers.TAP_WINDOW_S + 1)
     await handlers.on_frequent_tap(_callback(data), user, assistant, AsyncMock())
     assert len(meals._meals) == 2
 

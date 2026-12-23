@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 # Множители к граммам. Для напитков объём ≈ масса — этого достаточно (INV-7).
 _UNITS = {
@@ -43,6 +44,47 @@ def stated_grams(name: str) -> float | None:
     return None
 
 
+# Количество штук одной позиции: больше — это уже не «три бутылки», а число из другой оперы.
+MAX_COUNT = 12.0
+# Насколько граммы модели могут отличаться от «число × количество», чтобы считаться им же.
+_NEAR = 0.03
+
+
+def _near(value: float | None, target: float) -> bool:
+    return value is not None and target > 0 and abs(value - target) <= _NEAR * target
+
+
+def stated_total(
+    name: str,
+    *,
+    quantity: float | None = None,
+    model_grams: float | None = None,
+    piece_g: Sequence[float | None] = (),
+    counted: bool = True,
+) -> float | None:
+    """Вес позиции по числу в имени с учётом количества (D-115.1).
+
+    Реальный случай: «Два пива Сайгон 0.33» → имя «Пиво Сайгон 0.33 л» → записано 330 г
+    вместо 660. Число в имени — это вес ОДНОЙ штуки, а страж выше принимал его за итог.
+
+    Число в имени бывает и итогом («три яйца 167 г»), поэтому умножаем только с
+    подтверждением: граммы модели ≈ число × количество (умножила сама) или известный вес
+    штуки — от модели либо из каталога (`piece_g`) — ≈ число (в имени вес одной).
+    Подтверждения нет — число и есть итог. `counted` — позиция считается штуками: у
+    граммов и миллилитров количество штукой не является («0,5» — это литры), и вес штуки
+    там ничего не подтверждает.
+    """
+    said = stated_grams(name)
+    if said is None or not quantity or quantity == 1 or not 0 < quantity <= MAX_COUNT:
+        return said
+    total = round(said * quantity, 1)
+    if not MIN_G <= total <= MAX_G:
+        return said
+    if _near(model_grams, total) or (counted and any(_near(p, said) for p in piece_g)):
+        return total
+    return said
+
+
 def demo() -> None:
     """Runnable-чек: реальный случай и ловушки, на которых легко ошибиться."""
     # Тот самый баг.
@@ -68,6 +110,23 @@ def demo() -> None:
 
     # Первое вхождение с единицей, а не последнее число в строке.
     assert stated_grams("молоко 3.2% 200 мл") == 200
+
+    # D-115: «Два пива Сайгон 0.33» — модель умножила сама или дала вес одной бутылки.
+    beer = "Пиво Сайгон 0.33 л"
+    assert stated_total(beer, quantity=2, model_grams=660) == 660
+    assert stated_total(beer, quantity=2, model_grams=330, piece_g=(330,)) == 660
+    assert stated_total(beer, quantity=2, model_grams=330, piece_g=(None, 330)) == 660  # каталог
+    assert stated_total(beer, quantity=0.5, model_grams=165) == 165
+    # «0,5» в количестве у миллилитров — литры, а не полбутылки: вес штуки тут не довод.
+    assert stated_total("пиво 0.5 л", quantity=0.5, model_grams=500, piece_g=(500,),
+                        counted=False) == 500
+    # Подтверждения нет — число в имени остаётся итогом, как раньше.
+    assert stated_total(beer, quantity=None, model_grams=500) == 330
+    assert stated_total(beer, quantity=2, model_grams=500) == 330
+    assert stated_total("яйца 167 г", quantity=3, model_grams=167, piece_g=(56, 55)) == 167
+    assert stated_total("кола 2 л", quantity=2, model_grams=2000) == 2000
+    assert stated_total("кола 2 л", quantity=3, model_grams=6000) == 2000  # за пределом позиции
+    assert stated_total("творог 5%", quantity=2, model_grams=360) is None
     print("объём, названный в имени: ок")
 
 

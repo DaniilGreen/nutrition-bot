@@ -120,8 +120,22 @@ def _meal_notes(r: MealLogged) -> list[str]:
     return notes
 
 
+def format_duplicate(r: MealLogged) -> str:
+    """D-115.5: та же запись секунды назад — новой не появилось. Говорим это прямо: вторая
+    карточка «Записал» выглядела бы как вторая запись, а её в дне нет."""
+    names = ", ".join(_esc(it.name_snapshot) for it in r.meal.items[:3])
+    more = f" и ещё {len(r.meal.items) - 3}" if len(r.meal.items) > 3 else ""
+    return (
+        f"☝️ Это уже записано только что: {names}{more} — {_n(r.meal.totals.kcal)} ккал. "
+        "Второй раз не добавляю.\n"
+        "Если это ещё одна порция — «🔁 Повторить» под записью."
+    )
+
+
 def _format_meal(r: MealLogged) -> str:
     """Текстовая карточка (бары текстом) — для путей без фото (после уточнения)."""
+    if r.duplicate:
+        return format_duplicate(r)
     lines = _meal_head(r) + ["", _remaining_block(r.remaining)]
     notes = _meal_notes(r)
     if notes:
@@ -146,6 +160,8 @@ def _format_label_read(r: LabelRead) -> str:
         if r.atwater_warning
         else ""
     )
+    if r.note:  # D-115.4: числа исправлены — человек видит, что именно
+        warn = f"\n🔧 {_esc(r.note)}" + warn
     return (
         f"📋 Этикетка: <b>{_esc(it.name)}</b>{pkg}\n"
         f"На 100 г: {_n(it.kcal_per_100g)} ккал · Б{_n(it.protein_per_100g)} "

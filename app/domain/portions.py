@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 DEFAULT_PIECE_WEIGHT_G = 100.0
@@ -18,6 +19,29 @@ PORTION_FALLBACK_FACTOR = {"small": 0.7, "medium": 1.0, "large": 1.4}
 # Вес штуки каталога больше оценки модели во столько раз — это упаковка, а не штука (D-111):
 # этикетка пишет в unit_weight_g массу нетто, и «одна мерка» протеина становилась 2450 г.
 PACKAGE_RATIO = 3.0
+
+
+# Слова размера (D-115.2): с ними вес штуки из общего каталога — не тот. «Бургер» 150 г завёл
+# один человек по своему бургеру, и «2 больших бургера» другого записались как 2 × 150 г.
+# По началу слова; «средний» сюда не входит — это и есть обычная штука.
+_SIZE_STEMS = (
+    "больш", "крупн", "огромн", "гигант", "двойн", "тройн",
+    "маленьк", "небольш", "мелк", "мини", "крошечн",
+)
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+def _sizes(name: str) -> set[str]:
+    low = (name or "").lower().replace("ё", "е")
+    return {s for w in _WORD.findall(low) for s in _SIZE_STEMS if w.startswith(s)}
+
+
+def size_overrides_catalog(item_name: str, product_name: str) -> bool:
+    """В имени позиции названо слово размера, которого нет в имени продукта каталога (D-115.2).
+
+    Тогда вес штуки каталога описывает другую штуку, и главнее вес штуки от модели. Продукт
+    с тем же словом в имени («большой бургер» 300 г) остаётся главным."""
+    return bool(_sizes(item_name) - _sizes(product_name))
 
 
 @dataclass(frozen=True, slots=True)

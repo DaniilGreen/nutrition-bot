@@ -136,6 +136,8 @@ def logged_json(result: Any, tz: str) -> dict[str, Any]:
             {"day_offset": offset, "meal": meal_json(m, tz)}
             for offset, m in getattr(result, "also", [])
         ],
+        # D-115.5: это прежняя запись — новой не появилось; фронт говорит «уже записано».
+        "duplicate": bool(getattr(result, "duplicate", False)),
     }
 
 

@@ -564,6 +564,8 @@ def label(r: LabelRead) -> str:
         if r.atwater_warning
         else ""
     )
+    if r.note:  # D-115.4: числа исправлены — человек видит, что именно
+        warn = f"<p>🔧 {e(r.note)}</p>" + warn
     rows = (
         f'<tr><td>🔥 Ккал</td><td align="right"><b>{n(it.kcal_per_100g)}</b></td></tr>'
         f'<tr><td>🥩 Белок</td><td align="right">{n(it.protein_per_100g)} г</td></tr>'

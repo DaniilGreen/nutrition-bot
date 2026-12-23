@@ -565,9 +565,13 @@
 
   /* Записали в открытый день — обычная карточка «Записал». В другой — тост с отменой,
      экран на месте (§6.25). */
+  var DUP_TEXT = 'Это уже записано только что — второй раз не добавляю.';
+
   function logged(r, toDaysAgo) {
     if (state.tab === 'day' && toDaysAgo === state.daysAgo) return handle(r);
-    if (r.meal) {
+    if (r.meal && r.duplicate) {
+      toast(DUP_TEXT);
+    } else if (r.meal) {
       toastUndo('Записал на ' + (toDaysAgo === 0 ? 'сегодня' : 'тот день') + ': ' +
                 mealTitle(r.meal) + ' · ' + n(r.meal.kcal) + ' ккал' + alsoText(r), r.meal.id);
     } else {
@@ -4783,6 +4787,9 @@
       '<div class="ttl">С этикетки: ' + esc(c.item_name) + '</div>' +
       '<div class="mic" style="margin-top:4px">на 100 г — ' + n(p.kcal) + ' ккал · Б ' +
         n(p.protein_g) + ' · Ж ' + n(p.fat_g) + ' · У ' + n(p.carb_g) + '</div>' +
+      (c.note
+        ? '<div class="mic" style="margin-top:6px;line-height:1.5">' + esc(c.note) + '</div>'
+        : '') +
       (c.atwater_warning
         ? '<div class="mic" style="color:var(--alert);margin-top:6px;line-height:1.5">' +
           'Белки, жиры и углеводы не сходятся с калориями — проверь цифры на упаковке: ' +
@@ -4875,7 +4882,9 @@
       state.fresh = res.meal.id;
       state.freshScroll = true;
       state.open[res.meal.id] = true;
-      toastUndo('Записал · ' + n(res.meal.kcal) + ' ккал' + alsoText(res), res.meal.id);
+      /* D-115.5: сервер вернул прежнюю запись — та же еда тем же способом секунды назад. */
+      if (res.duplicate) toast(DUP_TEXT);
+      else toastUndo('Записал · ' + n(res.meal.kcal) + ' ккал' + alsoText(res), res.meal.id);
       if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
     } else if (res.kind === 'clarify') {
       state.clarify = res;

@@ -238,12 +238,13 @@ async def test_повтор_с_тем_же_ключом_не_пишет_дваж
 
 
 async def test_разные_ключи_пишут_разное(client, fake_container):
-    """Съел дважды — записалось дважды. Идемпотентность не должна это ломать."""
+    """Съел дважды — записалось дважды. Идемпотентность не должна это ломать.
+    Текст разный: тот же текст в ту же секунду — дубль по D-115.5, это другой страж."""
     fake_container.nlu = StubNlu(_meal("грудка", "chicken", 200, 165))
     async with client as c:
         await c.post("/api/meals", json={"text": "грудка"},
                      headers={**_hdr(), "Idempotency-Key": "a"})
-        await c.post("/api/meals", json={"text": "грудка"},
+        await c.post("/api/meals", json={"text": "ещё грудка"},
                      headers={**_hdr(), "Idempotency-Key": "b"})
         day = (await c.get("/api/day", headers=_hdr())).json()
     assert len(day["meals"]) == 2

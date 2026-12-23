@@ -19,6 +19,11 @@ class MealLogged:
     # (сдвиг от сегодня). `meal` — последний; ответ называет и эти.
     also: list[tuple[int, Meal]] = field(default_factory=list)
 
+    @property
+    def duplicate(self) -> bool:
+        """D-115.5: это та же запись, что уже сделана секунды назад, — новой не появилось."""
+        return self.meal.duplicate
+
 
 @dataclass
 class DishSaved:
@@ -54,6 +59,7 @@ class LabelRead:
     draft: ParsedMessage
     item_index: int
     atwater_warning: bool = False  # FR-27: Б/Ж/У ≠ ккал на этикетке → вероятен misread, показать ⚠️
+    note: str | None = None  # D-115.4: что в числах этикетки исправлено — строкой под цифрами
 
 
 @dataclass

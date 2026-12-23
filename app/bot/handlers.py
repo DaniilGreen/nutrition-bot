@@ -80,6 +80,7 @@ from app.application.results import (
 from app.bot import coach_chat, quick, shots
 from app.bot.formatters import (  # текстовые подсказки внутри диалога (не экраны)
     SCAN_REFUSAL,
+    format_duplicate,
     format_goal_proposal,
     format_photo_card,
     format_result,
@@ -2264,19 +2265,29 @@ async def on_variant(
 
 
 @router.callback_query(F.data.startswith("meal_repeat:"))
-async def on_meal_repeat(callback: CallbackQuery, app_user: User, assistant: Assistant) -> None:
+async def on_meal_repeat(
+    callback: CallbackQuery, app_user: User, assistant: Assistant, session: AsyncSession
+) -> None:
     """Кнопка «Повторить»: та же еда ещё раз (вторая бутылка, вторая порция).
 
     Новая карточка ОТДЕЛЬНЫМ сообщением, а не правка старой: это вторая запись, и обе должны
     остаться видимыми — иначе непонятно, добавилась она или подменила первую.
+    Под стражем двойного тапа (D-115.5), как «⚡ Частое»: та же кнопка дважды за секунды —
+    один повтор, а не два.
     """
     if not isinstance(callback.message, Message):
         await callback.answer()
         return
-    await callback.answer()  # отвечаем Telegram сразу, чтобы не крутился спиннер
-
+    assert app_user.id is not None
     meal_id = int((callback.data or "meal_repeat:0").split(":", 1)[1])
-    result = await assistant.repeat_meal(app_user, meal_id)
+
+    async def write() -> MealLogged | None:
+        await callback.answer()  # отвечаем Telegram сразу, чтобы не крутился спиннер
+        return await assistant.repeat_meal(app_user, meal_id)
+
+    result = await _write_once(callback, session, app_user.id, write)
+    if result is False:
+        return
     if result is None:
         await callback.message.answer(_GONE_CARD)
         return
@@ -3369,7 +3380,9 @@ async def _reply_fix(
     elif isinstance(result, CorrectionFailed) or (isinstance(result, Unknown) and not result.say):
         await message.answer(_fix_refusal(result))
     else:  # новая еда («ещё яблоко») — обычной записью, со строкой; вопрос, заготовка — как текст
-        if isinstance(result, MealLogged | ClarificationNeeded | VariantClarificationNeeded):
+        if isinstance(result, MealLogged | ClarificationNeeded | VariantClarificationNeeded) and (
+            not (isinstance(result, MealLogged) and result.duplicate)  # дубль — не новая еда
+        ):
             await message.answer(_NEW_MEAL)
         await _reply_message(message, result, state, user, assistant, raw=text)
 
@@ -4079,6 +4092,9 @@ async def _send_meal_card(
     """Карточка записи единым Rich-стилем: что записал + дневной прогресс всеми барами + кнопки.
     Запись — часть приёма пищи из нескольких записей: строка его суммы и «📌» на весь (FR-47).
     С флагом виджетов — карточка виджетом (FR-49.4); не вышло — эта же rich-карточка."""
+    if result.duplicate:  # D-115.5: записи не появилось — карточка «Записал» соврала бы
+        await message.answer(format_duplicate(result))
+        return
     if (
         message.bot is not None
         and widgets_live.enabled(app_user)

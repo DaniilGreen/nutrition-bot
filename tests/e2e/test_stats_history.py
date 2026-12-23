@@ -81,7 +81,7 @@ async def test_weekly_aggregates() -> None:
     user = await _new_user(users)
 
     await assistant.process(user, "курица 250 грамм")
-    await assistant.process(user, "курица 250 грамм")
+    await assistant.process(user, "ещё курица 250 грамм")  # тот же текст — дубль (D-115.5)
 
     week = await assistant.weekly(user)
     assert isinstance(week, WeeklyStats)
@@ -95,7 +95,7 @@ async def test_history_lists_logged_meals() -> None:
     user = await _new_user(users)
 
     await assistant.process(user, "курица 250 грамм")
-    await assistant.process(user, "курица 250 грамм")
+    await assistant.process(user, "ещё курица 250 грамм")  # тот же текст — дубль (D-115.5)
 
     history = await assistant.history(user)
     assert isinstance(history, History)

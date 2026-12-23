@@ -87,6 +87,7 @@ from app.domain.duplicates import Candidate, group
 from app.domain.energy import FULL_DAY_SHARE
 from app.domain.goals import Goal, Remaining, in_goal, remaining
 from app.domain.inedible import edible_grams, edible_name
+from app.domain.label_fix import fix_label
 from app.domain.maintenance import Maintenance
 from app.domain.menu import MenuLine
 from app.domain.menu import misread as menu_misread
@@ -283,11 +284,12 @@ class Assistant:
             return Unknown(reason="не разобрал этикетку — сфоткай таблицу КБЖУ ближе и чётче")
         item.from_label = True
         item.label_photo_id = photo_file_id
+        note = _fix_label(item)
         warn = not is_alcoholic(item.name) and atwater_suspect(
             item.kcal_per_100g, item.protein_per_100g, item.fat_per_100g, item.carb_per_100g
         )
         draft = ParsedMessage(intent=Intent.MEAL, items=[item], confidence=1.0)
-        return LabelRead(draft=draft, item_index=0, atwater_warning=warn)
+        return LabelRead(draft=draft, item_index=0, atwater_warning=warn, note=note)
 
     async def read_photo(
         self, user: User, image: bytes, *, caption: str = "", photo_file_id: str | None = None,
@@ -1011,6 +1013,7 @@ class Assistant:
             return None
         item.from_label = True
         item.label_photo_id = photo_file_id
+        _fix_label(item)
         item.unit = Unit.GRAM
         item.grams = item.serving_g or item.unit_weight_g or 100.0
         ing = await self._meals.ingredient(item)
@@ -1420,3 +1423,22 @@ def _scan_gaps(reading: ScanReading, tz: str) -> set[str]:
     """Что на бланке не сходится с остальными числами. Пустое — чтение связное."""
     scan, _, reason = from_reading(reading, tz)
     return {reason or "no_scan"} if scan is None else mismatches(scan)
+
+
+def _fix_label(item: ParsedItem) -> str | None:
+    """D-115.4: числа этикетки с однозначной ошибкой чтения (кДж вместо ккал, пропавшие ккал,
+    жир и углеводы наоборот) чинятся ДО показа и пина — иначе неверная плотность остаётся в
+    каталоге навсегда (INV-2). Возвращает строку «что исправлено» или None."""
+    fix = fix_label(
+        item.name,
+        Density(
+            item.kcal_per_100g or 0.0, item.protein_per_100g or 0.0,
+            item.fat_per_100g or 0.0, item.carb_per_100g or 0.0,
+        ),
+        kj=item.energy_kj,
+    )
+    if fix.note is not None:
+        d = fix.density
+        item.kcal_per_100g, item.protein_per_100g = d.kcal_per_100g, d.protein_per_100g
+        item.fat_per_100g, item.carb_per_100g = d.fat_per_100g, d.carb_per_100g
+    return fix.note

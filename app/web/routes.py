@@ -402,7 +402,8 @@ async def log_label(
             _day_offset(request.query_params.get("days_ago")),
         )
         out = _label_json(
-            result.draft, result.item_index, token, atwater=result.atwater_warning
+            result.draft, result.item_index, token, atwater=result.atwater_warning,
+            note=result.note,
         )
     else:
         out = _result_json(result, user, request, raw_input="этикетка")
@@ -444,7 +445,8 @@ async def log_photo(
         shot = await photos.keep(user, image, "label")
         token = drafts.put(_uid(user), result.draft, result.item_index, "этикетка", "label", offset,
                            photo_id=shot)
-        out = _label_json(result.draft, result.item_index, token, atwater=result.atwater_warning)
+        out = _label_json(result.draft, result.item_index, token, atwater=result.atwater_warning,
+                          note=result.note)
     elif isinstance(result, PlateRead):
         shot = await photos.keep(user, image, "plate")
         token = drafts.put(_uid(user), result.reading, 0, "фото", "photo", offset, photo_id=shot)
@@ -576,7 +578,8 @@ def _plate_json(result: PlateRead, token: str) -> dict[str, Any]:
 
 
 def _label_json(
-    draft: Any, index: int, token: str, *, atwater: bool = False, hint: bool = False
+    draft: Any, index: int, token: str, *, atwater: bool = False, hint: bool = False,
+    note: str | None = None,
 ) -> dict[str, Any]:
     """Карточка этикетки: что прочитали и чего ещё ждём."""
     item = draft.items[index]
@@ -595,6 +598,8 @@ def _label_json(
         # FR-27: Б/Ж/У не сходятся с калориями — вероятно, цифру прочитали
         # неверно. Молчать об этом значит запинить неверную плотность навсегда.
         "atwater_warning": atwater,
+        # D-115.4: что в числах исправлено (кДж, пропавшие ккал, жир и углеводы наоборот).
+        "note": note,
         "hint": hint,
     }
 
