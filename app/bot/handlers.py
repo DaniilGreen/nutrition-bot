@@ -3865,10 +3865,8 @@ async def _show_weight(message: Message, app_user: User, assistant: Assistant) -
         return
     burn = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
         text="🔥 Реальный расход", callback_data=widgets_burn.CALLBACK)]])
-    if len(ctx.weight_points) >= 2 and await _shot(  # FR-51: линия веса картинкой
-        message, app_user,
-        lambda: shots.weight(ctx.weight_points, ctx.weight.timezone, ctx.goal.target), burn,
-    ):
+    # FR-51, D-117: тренд веса картинкой
+    if len(ctx.line) >= 2 and await _shot(message, app_user, lambda: shots.weight(ctx), burn):
         return
     await _rich(message, screens.weight(ctx))
 

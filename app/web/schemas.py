@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from math import ceil
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -427,23 +427,17 @@ def weight_json(r: PeriodReport) -> dict[str, Any] | None:
     }
 
 
-WEIGHT_RANGES = (30, 90, 180)
-
-
 def weight_line_json(line: list[wl.Point], logs: list[Any], today: date) -> dict[str, Any]:
     """Линия тренда для графиков и разница за 1 / 3 / 6 месяцев и всё время (D-113, AC-350)."""
     if not line:
         return {"trend": [], "now": None, "ranges": {}}
-    ranges: dict[str, float | None] = {
-        str(d): wl.change(line, today - timedelta(days=d)) for d in WEIGHT_RANGES}
-    ranges["all"] = wl.change(line, line[0].day)
     last = logs[-1] if logs else None
     return {
         "trend": [{"date": p.day.isoformat(), "kg": p.kg,
                    **({"restart": True} if p.restart else {})} for p in line],
         "now": {"kg": round(line[-1].kg, 1), "date": line[-1].day.isoformat(),
                 "raw_kg": last.weight_kg if last else None},
-        "ranges": ranges,
+        "ranges": wl.ranges(line, today),
     }
 
 

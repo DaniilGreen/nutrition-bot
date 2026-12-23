@@ -2300,8 +2300,8 @@
         esc('Вес за период: тренд ' + n(inP[0].kg, 1) + ' → ' + n(pw.kg, 1) + ' кг') + '"></svg>';
     return '<section class="card tot-w">' + top +
       '<button class="tot-wbody" data-tv="weight" aria-label="Вес подробно">' +
-        '<span class="tot-wnum num">' + n(pw.kg, 1) + '<small>кг</small></span>' +
-        '<span class="tot-wsub">' + esc(sub) + '</span>' + chart + '</button></section>';
+        '<span class="tot-wnum num">' + n(pw.kg, 1) + '<small>кг ›</small></span>' +
+        '<span class="tot-wsub">' + esc(sub) + '</span></button>' + chart + '</section>';
   }
 
   /* График веса в настоящих пикселях контейнера: viewBox 300 с растяжением сжимал подписи до
@@ -2312,7 +2312,9 @@
     var from = svg.dataset.from, to = svg.dataset.to;
     var wide = window.innerWidth >= 900 && svg.dataset.hw;
     var H = Number(wide ? svg.dataset.hw : svg.dataset.h) || 180;
-    var W = Math.max(200, Math.round(svg.parentNode.getBoundingClientRect().width));
+    /* Ширина самого графика, а не карточки: у неё поля, рисунок ужимался, и точки уезжали
+       из-под пальца. */
+    var W = Math.max(200, Math.round(svg.getBoundingClientRect().width));
     var inR = function (x) { return x.date >= from && x.date <= to; };
     var pts = d.line.filter(inR), raw = d.raw.filter(inR);
     var exp = svg.dataset.exp ? d.expected.filter(inR) : [];
@@ -2363,9 +2365,16 @@
         return (i ? 'L' : 'M') + f(X(x.date)) + ' ' + f(Y(x.kg));
       }).join('') + '" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4"/>';
     }
-    raw.forEach(function (x) {
-      s += '<circle cx="' + f(X(x.date)) + '" cy="' + f(Y(x.kg)) + '" r="2.5" fill="var(--text-faint)"' +
-        ' fill-opacity=".7"/>';
+    /* D-117: точки под палец и мышь — их ищет `wlPick`, подпись рисует `wlShow`. */
+    var trend = {};
+    d.line.forEach(function (x) { trend[x.date] = x.kg; });
+    svg.wl = { W: W, padR: padR, padB: padB, H: H, padT: padT, pts: raw.map(function (x) {
+      return { x: X(x.date), y: Y(x.kg), kg: x.kg, date: x.date, trend: trend[x.date],
+               time: String(x.at || '').split(' ')[1] || '' };
+    }) };
+    svg.wl.pts.forEach(function (q) {
+      s += '<circle cx="' + f(q.x) + '" cy="' + f(q.y) + '" r="3" fill="var(--text-faint)"' +
+        ' fill-opacity=".8"/>';
     });
     segs.forEach(function (sg) {
       if (sg.length < 2) return;
@@ -2385,7 +2394,63 @@
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     svg.setAttribute('width', W);
     svg.setAttribute('height', H);
-    svg.innerHTML = s;
+    svg.innerHTML = s + '<g class="wl-tip" pointer-events="none"></g>';
+    bindLine(svg);
+  }
+
+  /* D-117 (AC-379): ближайшее к пальцу взвешивание. По ширине — главное: ведут вдоль графика.
+     Высота решает только между двумя замерами одного дня, они стоят друг над другом. */
+  function wlPick(pts, x, y) {
+    var best = null, score = Infinity;
+    pts.forEach(function (q) {
+      var v = Math.abs(q.x - x) * 1000 + Math.abs(q.y - y);
+      if (v < score) { score = v; best = q; }
+    });
+    return best;
+  }
+
+  function wlShow(svg, q) {
+    var g = svg.querySelector('.wl-tip'), o = svg.wl;
+    if (!g) return;
+    if (!q) { g.innerHTML = ''; return; }
+    var f = function (v) { return v.toFixed(1); };
+    g.innerHTML = '<line x1="' + f(q.x) + '" x2="' + f(q.x) + '" y1="' + o.padT + '" y2="' +
+        (o.H - o.padB) + '" stroke="#FFF" stroke-opacity=".25"/>' +
+      '<circle cx="' + f(q.x) + '" cy="' + f(q.y) + '" r="6" fill="var(--accent)" stroke="#FFF" ' +
+        'stroke-width="2"/><rect rx="10" height="42" fill="var(--surface-3)"/>' +
+      '<text class="wl-t1">' + esc(n(q.kg, 1) + ' кг') + '</text>' +
+      '<text class="wl-t2">' + esc(shortDate(q.date) + (q.time ? ', ' + q.time : '') +
+        (q.trend == null ? '' : ' · тренд ' + n(q.trend, 1))) + '</text>';
+    var tx = g.querySelectorAll('text'), box = g.querySelector('rect');
+    var w = Math.max(tx[0].getComputedTextLength(), tx[1].getComputedTextLength()) + 20;
+    var left = Math.max(0, Math.min(o.W - w, q.x - w / 2));
+    /* Над точкой; у верхнего края — под ней, чтобы подпись не закрыла само взвешивание. */
+    var top = q.y - 54 >= -o.padT ? q.y - 54 : q.y + 12;
+    box.setAttribute('width', f(w));
+    box.setAttribute('x', f(left));
+    box.setAttribute('y', f(top));
+    tx[0].setAttribute('x', f(left + 10)); tx[0].setAttribute('y', f(top + 18));
+    tx[1].setAttribute('x', f(left + 10)); tx[1].setAttribute('y', f(top + 34));
+  }
+
+  function bindLine(svg) {
+    if (svg.wlBound) return;
+    svg.wlBound = true;
+    var at = function (e) {
+      var r = svg.getBoundingClientRect();
+      wlShow(svg, wlPick(svg.wl.pts, e.clientX - r.left, e.clientY - r.top));
+    };
+    /* Палец ведёт вдоль графика, а вертикаль остаётся прокрутке (touch-action: pan-y). */
+    svg.addEventListener('pointerdown', at);
+    /* click — не повтор: без него Chrome на телефоне не считает график нажимаемым и отдаёт
+       тап у края соседней кнопке. */
+    svg.addEventListener('click', at);
+    svg.addEventListener('pointermove', function (e) {
+      if (e.pointerType === 'mouse' || e.buttons) at(e);
+    });
+    svg.addEventListener('pointerleave', function (e) {
+      if (e.pointerType === 'mouse') wlShow(svg, null);
+    });
   }
 
   function paintLines() {

@@ -15,13 +15,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.application.assistant import Assistant
-from app.application.entities import MealItem, Product, User
+from app.application.entities import MealItem, Product, User, WeightLog
 from app.application.results import DailyStats, MonthReport, WeightTrend
 from app.bot.ui.kit import sigma_kcal
+from app.domain import weight_line as wl
 from app.domain.goals import Goal, in_goal
 from app.domain.prefs import day_start
 from app.domain.timeframe import local_date
@@ -52,6 +53,10 @@ class DayContext:
     # Зоны калорий (D-106): жиросжигание / поддержание / набор. None — цели нет; цвет дня по
     # ним, а не «выше цели на 1 ккал».
     zones: Zones | None = None
+    # Тренд веса и взвешивания под ним, старые → новые (D-117) — те же, что у графика аппки.
+    line: list[wl.Point] = field(default_factory=list)
+    weighins: list[WeightLog] = field(default_factory=list)
+    local_day: date | None = None  # сегодня у человека; None — считаем по часовому поясу
 
     @property
     def items(self) -> list[MealItem]:
@@ -98,13 +103,28 @@ class DayContext:
         """Сколько дней назад последнее взвешивание: «85,2 кг» без даты читать нельзя."""
         if not self.weight.logs:
             return None
-        last = self.weight.logs[0].measured_at
-        return max(0, (datetime.now(UTC) - last).days)
+        tz = ZoneInfo(self.weight.timezone)
+        last = self.weight.logs[0].measured_at.astimezone(tz).date()
+        # По датам, а не по 24 часам: вечерний замер наутро — уже «вчера».
+        return max(0, ((self.local_day or datetime.now(tz).date()) - last).days)
 
     @property
     def weight_points(self) -> list[tuple[datetime, float]]:
-        """Замеры (время, кг), старые → новые — один вход для текста «⚖️ Вес» и PNG (FR-8, D-40)."""
+        """Замеры (время, кг), старые → новые — вход виджета «⚖️ Вес» (FR-49.3)."""
         return [(x.measured_at, x.weight_kg) for x in reversed(self.weight.logs)]
+
+    @property
+    def weight_deltas(self) -> list[tuple[str, float]]:
+        """Разницы тренда для «⚖️ Вес» (D-117): те же числа, что `ranges` у аппки. Месяц и три —
+        только если линия началась раньше: иначе это то же «за всё время» под чужим именем."""
+        if len(self.line) < 2:
+            return []
+        today = self.local_day or datetime.now(ZoneInfo(self.weight.timezone)).date()
+        got = wl.ranges(self.line, today)
+        out = [(name, got[str(d)]) for d, name in ((30, "за месяц"), (90, "за 3 месяца"))
+               if self.line[0].day <= today - timedelta(days=d)]
+        out.append(("за всё время", got["all"]))
+        return [(name, v) for name, v in out if v is not None]
 
     @property
     def protein_per_kg(self) -> float | None:
@@ -138,6 +158,7 @@ async def gather(assistant: Assistant, user: User, scans: object | None = None) 
     month = await assistant.month_report(user, days=30)
     # 60 замеров: «за 4 недели» (FR-8) должно доставать месяц назад и при ежедневных весах.
     weight = await assistant.weight_trend(user, limit=60)
+    line, weighins = await assistant.weight_line(user)
     products = await assistant.fixable_products(limit=6)
     rows, _ = await assistant.daily_series(user, 7)
     first_day = (
@@ -162,6 +183,9 @@ async def gather(assistant: Assistant, user: User, scans: object | None = None) 
         macros7=[(d, m) for d, m, _ in rows],
         first_day=first_day,
         zones=await assistant.zones(user, goal),
+        line=line,
+        weighins=weighins,
+        local_day=local_date(datetime.now(UTC), user.timezone, day_start(user.ui_prefs)),
     )
 
 

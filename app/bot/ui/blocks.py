@@ -10,15 +10,12 @@
 """
 from __future__ import annotations
 
-from zoneinfo import ZoneInfo
-
 from app.application.results import MealSession
 from app.bot.ui import kit
 from app.bot.ui.context import DayContext
 from app.bot.ui.kit import e, n
 from app.domain.week import WeekBalance
 from app.domain.weight_change import kg as wkg
-from app.domain.weight_change import weight_change
 from app.domain.zones import OF, Zones, week_tone
 
 KCAL_PER_KG_FAT = 7700  # ккал в килограмме жировой ткани — перевод абстракции в физику
@@ -134,27 +131,30 @@ def eaten(d: DayContext, *, open_: bool = False) -> str:
     return f"<details{attr}><summary>{head}</summary><ul>{''.join(lis)}</ul></details>"
 
 
-def weight_block(d: DayContext) -> str:
-    """Вес — только записанные замеры и их разности (FR-8, D-40): «как записал, так и показывай».
-
-    Сглаженный «тренд» снят решением владельца: человек записал 90,0, а экран говорил 89,6 —
-    число, которое без формулы не проверить. Скачки воды (±1 кг за сутки) видны на графике
-    точками, глазом. Когда был замер — пишем всегда: вес месячной давности без даты выдаёт
-    старое за текущее.
-    """
-    ch = weight_change(d.weight_points)
-    if ch is None:
-        return "<p>⚖️ Вес ещё не записан. Напиши «вес 86.8».</p>"
+def weight_when(d: DayContext) -> str:
+    """Когда был последний замер — пишем всегда: вес месячной давности без даты выдаёт старое
+    за текущее."""
     ago = d.days_since_weigh_in or 0
-    when = {0: "сегодня", 1: "вчера"}.get(ago, f"{ago} дн. назад")
-    parts = []
-    if len(d.weight.logs) > 1:
-        first = ch.first_at.astimezone(ZoneInfo(d.weight.timezone)).date()
-        parts.append(f"с {first.day} {kit.MON[first.month - 1]} {wkg(ch.period_kg, sign=True)} кг")
-    if ch.month_kg is not None:
-        parts.append(f"за 4 недели {wkg(ch.month_kg, sign=True)} кг")
-    tail = "<br>" + " · ".join(parts) if parts else ""
-    return f"<p>⚖️ <b>{wkg(ch.last_kg)} кг</b> · последний замер, {when}{tail}</p>"
+    return {0: "сегодня", 1: "вчера"}.get(ago, f"{ago} дн. назад")
+
+
+def weight_block(d: DayContext) -> str:
+    """Вес — тренд, как в мини-аппе, и рядом последнее взвешивание как записано (FR-8, D-117).
+
+    Скачок воды (±1 кг за сутки) крупно больше не стоит, но и не спрятан: число с весов — второй
+    строкой, а все замеры — в списке под свёрткой.
+    """
+    logs = d.weight.logs
+    if not logs:
+        return "<p>⚖️ Вес ещё не записан. Напиши «вес 86.8».</p>"
+    raw, when = wkg(logs[0].weight_kg), weight_when(d)
+    if len(d.line) < 2:
+        return (f"<p>⚖️ <b>{raw} кг</b> · последний замер, {when}<br>"
+                "Тренд появится после второго дня с замером.</p>")
+    parts = [f"{name} {wkg(v, sign=True)} кг" for name, v in d.weight_deltas]
+    rows = [" · ".join(parts[:2]), *parts[2:]]
+    return (f"<p>⚖️ <b>{wkg(d.line[-1].kg)} кг</b> · тренд<br>весы {raw} · {when}"
+            + "".join(f"<br>{r}" for r in rows if r) + "</p>")
 
 
 def coverage_block(d: DayContext) -> str:

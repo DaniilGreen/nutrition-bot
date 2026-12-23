@@ -80,6 +80,7 @@ from app.application.results import (
 )
 from app.application.stats_service import StatsService, _require_id
 from app.application.weight_service import WeightService
+from app.domain import weight_line as wl
 from app.domain.body_scan import mismatches
 from app.domain.clarify import worth_asking_portion
 from app.domain.consensus import confidence_from_cv, median_cv
@@ -88,7 +89,7 @@ from app.domain.energy import FULL_DAY_SHARE
 from app.domain.goals import Goal, Remaining, in_goal, remaining
 from app.domain.inedible import edible_grams, edible_name
 from app.domain.label_fix import fix_label
-from app.domain.maintenance import Maintenance
+from app.domain.maintenance import MORNING_BEFORE, Maintenance
 from app.domain.menu import MenuLine
 from app.domain.menu import misread as menu_misread
 from app.domain.menu import picked as menu_picked
@@ -104,10 +105,12 @@ from app.domain.plate import valid_grams as plate_valid
 from app.domain.plate_edit import parse as parse_plate_edit
 from app.domain.plausibility import clamp_density, is_alcoholic
 from app.domain.portion_answer import parse as parse_portion
+from app.domain.prefs import day_start
 from app.domain.question import looks_like_question
 from app.domain.reconcile import Reconciliation, reconcile
 from app.domain.spend import month_limit_reached
 from app.domain.streak import Streak
+from app.domain.timeframe import local_date
 from app.domain.value_objects import Density, Macros, sum_macros
 from app.domain.week import WeekBalance
 from app.domain.zones import Zones
@@ -606,6 +609,18 @@ class Assistant:
         logs = await self._weights.history(user, limit)
         logs = [log for log in logs if 20 <= log.weight_kg <= 400]  # отсечь мусорные значения
         return WeightTrend(logs=logs, timezone=user.timezone)
+
+    async def weight_line(
+        self, user: User, limit: int = 400
+    ) -> tuple[list[wl.Point], list[WeightLog]]:
+        """Линия тренда веса (D-113) и взвешивания старые → новые — одна для аппки и бота (D-117).
+        Утро — как у тренда для поддержания (D-112): от начала суток до 12:00 по местному."""
+        logs = sorted((await self.weight_trend(user, limit)).logs, key=lambda x: x.measured_at)
+        start_h = day_start(user.ui_prefs)
+        tz = ZoneInfo(user.timezone)
+        pts = [(local_date(x.measured_at, user.timezone, start_h), x.weight_kg,
+                start_h <= x.measured_at.astimezone(tz).hour < MORNING_BEFORE) for x in logs]
+        return wl.line(wl.day_values(pts)), logs
 
     async def log_weight(self, user: User, weight_kg: float) -> tuple[WeightLog, float | None]:
         return await self._weights.log(user, weight_kg)

@@ -11,7 +11,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.bot import shots
-from app.bot.ui.widgets import meal_data, today_data, weight_data
+from app.bot.ui.widgets import meal_data, today_data
+from app.domain import weight_line as wl
 from app.domain.streak import Streak
 from tests.unit.test_widgets import GOAL, NOW, TZ, _meal, _stats, _worst_day
 
@@ -44,10 +45,25 @@ def test_svg_на_худших_данных() -> None:
     assert "+640 ккал" in texts and not {"−", "+", "Отменить всё"} & set(texts)
 
     t0 = datetime(2026, 9, 28, 1, 30, tzinfo=UTC)
-    w = json.loads(weight_data([(t0 + timedelta(days=1.4 * i), 86.8 - 0.05 * i) for i in range(30)],
-                               TZ, "cut") or "{}")
-    texts = _texts(shots.weight_svg(w))
-    assert "с прошлого" in texts and not any("Тап" in x for x in texts)
+    # D-117: полгода с дырой 26 дней — тренд двумя отрезками, через дыру пунктир
+    raw = [((t0 + timedelta(days=2 * i + (26 if i > 14 else 0))).date(), 86.8 - 0.05 * i)
+           for i in range(30)]
+    line = wl.line(raw)
+    svg = shots.weight_svg(line, raw, "сегодня", [("за месяц", -0.7), ("за всё время", 1.2)], "cut")
+    texts = _texts(svg)
+    assert f"{line[-1].kg:.1f}".replace(".", ",") + " кг" in " ".join(texts)
+    assert "весы 85,3 · сегодня" in texts or "весы 85,4 · сегодня" in texts
+    assert svg.count("<polyline") == 2 and svg.count("stroke-dasharray") == 1
+    assert "за 3 месяца" not in texts and not any("Тап" in x for x in texts)
+    ok, bad = f'fill="{shots.OK}"', f'fill="{shots.DG}"'  # зелёный отлив фона — не fill
+    assert ok in svg and bad in svg  # к цели — зелёным, от цели — красным
+    calm = shots.weight_svg(line, raw, "сегодня", [("за всё время", -0.7)], "maintain")
+    assert ok not in calm and bad not in calm  # на поддержании направление не оценка
+
+
+async def test_вес_без_линии_картинки_нет() -> None:
+    """AC-378: линия короче двух дней — картинки нет, хендлер покажет текст."""
+    assert await shots.weight(SimpleNamespace(line=[], weighins=[])) is None  # type: ignore[arg-type]
 
 
 def test_значки_вне_шрифта_выкинуты() -> None:

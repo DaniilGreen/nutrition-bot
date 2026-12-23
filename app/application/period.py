@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from zoneinfo import ZoneInfo
 
 from app.application.assistant import Assistant
 from app.application.entities import Meal, User, WeightLog
@@ -19,7 +18,7 @@ from app.domain import checks as chk
 from app.domain import period as per
 from app.domain import weight_line as wl
 from app.domain.categories import KEYS, classify
-from app.domain.maintenance import MORNING_BEFORE, Maintenance
+from app.domain.maintenance import Maintenance
 from app.domain.prefs import day_start
 from app.domain.timeframe import local_date
 from app.domain.zones import Zones
@@ -161,14 +160,8 @@ class PeriodService:
     async def weight_line(
         self, user: User, limit: int = 400
     ) -> tuple[list[wl.Point], list[WeightLog]]:
-        """Линия тренда веса (D-113) и взвешивания старые → новые. Утро — как у тренда для
-        поддержания (D-112): от начала суток до 12:00 по местному времени."""
-        logs = sorted((await self._a.weight_trend(user, limit)).logs, key=lambda x: x.measured_at)
-        start_h = day_start(user.ui_prefs)
-        tz = ZoneInfo(user.timezone)
-        pts = [(local_date(x.measured_at, user.timezone, start_h), x.weight_kg,
-                start_h <= x.measured_at.astimezone(tz).hour < MORNING_BEFORE) for x in logs]
-        return wl.line(wl.day_values(pts)), logs
+        """Та же линия, что у бота (`Assistant.weight_line`, D-117)."""
+        return await self._a.weight_line(user, limit)
 
     def today(self, user: User) -> date:
         return self._yesterday(user) + timedelta(days=1)

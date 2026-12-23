@@ -1017,7 +1017,7 @@ async def test_вес_хендлеры_виджет_или_png(monkeypatch: pyte
 
     t0 = datetime(2026, 10, 1, 1, 0, tzinfo=UTC)
     pts = [(t0 + timedelta(days=i), 86.0 - 0.1 * i) for i in range(5)]
-    ctx = SimpleNamespace(weight_points=pts, weight=SimpleNamespace(timezone=TZ),
+    ctx = SimpleNamespace(weight_points=pts, line=[], weight=SimpleNamespace(timezone=TZ),
                           goal=SimpleNamespace(target="cut"))
     rich: list[str] = []
 

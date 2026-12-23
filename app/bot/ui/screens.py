@@ -363,11 +363,9 @@ def month(d: DayContext) -> str:
     if not m.days_logged:
         return "<h3>📅 30 дней</h3><p>За месяц записей нет — поедим, потом покажу отчёт.</p>"
     a, g = m.avg_macros, d.goal
-    dw = f"{m.weight_delta:+.1f} кг" if m.weight_delta is not None else "—"
     rows = (
         f'<tr><td>Ккал/день</td><td align="right"><b>{n(a.kcal)}</b> / {n(g.daily_kcal)}</td></tr>'
         f'<tr><td>Белок/день</td><td align="right">{n(a.protein)} / {n(g.protein_g)} г</td></tr>'
-        f'<tr><td>Вес за период</td><td align="right">{dw}</td></tr>'
     )
     return (
         "<h3>📅 30 дней</h3>"
@@ -396,7 +394,7 @@ def streak(days: Sequence[tuple[date, float]], goal_kcal: float) -> str:
 
 
 def weight(d: DayContext) -> str:
-    """Экран веса: только записанные замеры (FR-8, D-40). PNG-график хендлер шлёт следом."""
+    """Экран веса текстом: тренд и список замеров как записаны (FR-8, D-117)."""
     logs = d.weight.logs
     body = blocks.weight_block(d)
     if len(logs) >= 2:

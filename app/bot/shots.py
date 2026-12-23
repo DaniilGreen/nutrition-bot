@@ -13,8 +13,10 @@ import asyncio
 import json
 import logging
 import unicodedata
-from datetime import date, datetime
+from datetime import date
 from html import escape, unescape
+from itertools import pairwise
+from math import ceil, floor
 from typing import TYPE_CHECKING, Any
 
 from app.config import get_settings
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
     from app.application.results import DayView, Remaining
     from app.bot.ui.context import DayContext
     from app.domain.streak import Streak
+    from app.domain.weight_line import Point
     from app.domain.zones import Zones
 
 logger = logging.getLogger(__name__)
@@ -556,55 +559,69 @@ def week_svg(d: dict[str, Any]) -> str:
     return doc(body, y)
 
 
-def weight_svg(d: dict[str, Any]) -> str:
-    """«⚖️ Вес»: последний замер, линия замеров, разности — без подсказки «тап по точке»."""
-    body = [header("Вес", ""),
-            spans(P, 100, [(kg(d["l"]), 58, T, True), (" кг", 20, M, False)]),
-            t(P, 128, f"последний замер, {d['z']}", 14, M)]
-    pts = d["p"]
-    y0, ch = 146, 200
+def weight_svg(line: list[Point], raw: list[tuple[date, float]], when: str,
+               deltas: list[tuple[str, float]], target: str) -> str:
+    """«⚖️ Вес» (D-117): тренд линией, взвешивания бледными точками, дыры пунктиром."""
+    from app.bot.ui.kit import MON
+    from app.domain.weight_line import segments
+
+    first, last = line[0].day, line[-1].day
+    body = [header("Вес · тренд", ""),
+            spans(P, 100, [(kg(line[-1].kg), 58, T, True), (" кг", 20, M, False)]),
+            t(P, 128, f"весы {kg(raw[-1][1])} · {when}", 14, M)]
+    y0, ch = 146, 232
     body.append(card(y0, ch))
-    x0, x1, top, bot = P + 18, W - P - 18, y0 + 44, y0 + 150
-    span = max(pts[-1][0] - pts[0][0], 1e-6)
-    lo, hi = min(p[1] for p in pts), max(p[1] for p in pts)
-    pad = max(0.3, (hi - lo) * 0.12)
-    lo, hi = lo - pad, hi + pad
+    x0, x1, top, bot = P + 18, W - P - 40, y0 + 46, y0 + ch - 48
+    kgs = [p.kg for p in line] + [w for _, w in raw]
+    lo, hi = min(kgs), max(kgs)
+    if hi - lo < 3:  # шум в 0,3 кг не должен выглядеть обрывом (как ось Y в аппке)
+        mid = (lo + hi) / 2
+        lo, hi = mid - 1.5, mid + 1.5
+    lo, hi = lo - 0.5, hi + 0.5
+    span = max((last - first).days, 1)
 
-    def xy(p: list[float]) -> tuple[float, float]:
-        return (x0 + (p[0] - pts[0][0]) / span * (x1 - x0),
-                bot - (p[1] - lo) / (hi - lo) * (bot - top))
+    def at(day: date, w: float) -> tuple[float, float]:
+        return (x0 + (day - first).days / span * (x1 - x0),
+                bot - (w - lo) / (hi - lo) * (bot - top))
 
-    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in map(xy, pts))
-    fx, _ = xy(pts[0])
-    lx, ly = xy(pts[-1])
-    body += [
-        '<defs><linearGradient id="ar" x1="0" y1="0" x2="0" y2="1">'
-        '<stop offset="0" stop-color="#fff" stop-opacity="0.16"/>'
-        '<stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>',
-        f'<polygon points="{fx:.1f},{bot + 10:.1f} {line} {lx:.1f},{bot + 10:.1f}"'
-        ' fill="url(#ar)"/>',
-        f'<polyline points="{line}" fill="none" stroke="#fff" stroke-width="2.5"'
-        ' stroke-linejoin="round" stroke-linecap="round"/>',
-    ]
-    if len(pts) <= 45:
-        body += [f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" fill="#fff"/>'
-                 for x, y in map(xy, pts[:-1])]
-    body += [f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="7" fill="#fff"/>',
-             f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="3" fill="#131518"/>',
-             t(x0, y0 + 26, f"макс {kg(max(p[1] for p in pts))}", 13, M),
-             t(x0, y0 + ch - 16, str(d["a"]), 13, M),
-             t(x1, y0 + ch - 16, str(d["z"]), 13, M, anchor="end")]
-    good = {"ok": OK, "bad": DG}.get(str(d.get("st")), T)
+    step = 1 if hi - lo <= 5 else 2 if hi - lo <= 12 else 5
+    for k in range(ceil(lo / step) * step, floor(hi) + 1, step):
+        y = at(first, k)[1]
+        body += [f'<line x1="{x0}" x2="{x1 + 4}" y1="{y:.1f}" y2="{y:.1f}" stroke="#fff"'
+                 ' stroke-opacity="0.07"/>',
+                 t(W - P - 14, y + 4, str(k), 12, M, anchor="end")]
+    body.append('<defs><linearGradient id="ar" x1="0" y1="0" x2="0" y2="1">'
+                '<stop offset="0" stop-color="#fff" stop-opacity="0.14"/>'
+                '<stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>')
+    segs = [[at(p.day, p.kg) for p in s] for s in segments(line)]
+    # Заливка одна на всю линию: по отрезкам она ложилась серыми ступеньками.
+    area = " ".join(f"{x:.1f},{y:.1f}" for s in segs for x, y in s)
+    body.append(f'<polygon points="{x0:.1f},{bot:.1f} {area} {segs[-1][-1][0]:.1f},{bot:.1f}"'
+                ' fill="url(#ar)"/>')
+    for (ax, ay), (bx, by) in ((a[-1], b[0]) for a, b in pairwise(segs)):
+        body.append(f'<line x1="{ax:.1f}" y1="{ay:.1f}" x2="{bx:.1f}" y2="{by:.1f}" stroke="#fff"'
+                    ' stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="3 5"/>')
+    body += [f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.8" fill="{M}" fill-opacity="0.75"/>'
+             for x, y in (at(d, w) for d, w in raw)]
+    for s in segs:
+        if len(s) < 2:
+            continue
+        pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in s)
+        body.append(f'<polyline points="{pts}" fill="none" stroke="#fff" stroke-width="2.8"'
+                    ' stroke-linejoin="round" stroke-linecap="round"/>')
+    lx, ly = segs[-1][-1]
+    day = lambda d: f"{d.day} {MON[d.month - 1]}"  # noqa: E731
+    body += [f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="6" fill="#fff"/>',
+             t(x0, y0 + 26, "линия — тренд, точки — взвешивания", 13, M),
+             t(x0, y0 + ch - 18, day(first), 13, M),
+             t(x1, y0 + ch - 18, day(last), 13, M, anchor="end")]
     y1 = y0 + ch + 30
     colw = (W - 2 * P) / 3
-    for i, (label, val, color) in enumerate((
-        ("с прошлого", d.get("dd"), T), ("за период", d.get("dp"), good),
-        ("за 4 недели", d.get("dm"), T),
-    )):
-        x = P + i * colw
-        body += [t(x, y1, label, 13, M),
-                 t(x, y1 + 26, "—" if val is None else f"{kg(val, True)} кг", 20, color,
-                   bold=True)]
+    for i, (label, v) in enumerate(deltas):
+        good = T if target == "maintain" or abs(v) < 0.05 else (
+            OK if (v < 0) == (target != "bulk") else DG)
+        body += [t(P + i * colw, y1, label, 13, M),
+                 t(P + i * colw, y1 + 26, f"{kg(v, True)} кг", 20, good, bold=True)]
     return doc(body, y1 + 44)
 
 
@@ -690,8 +707,15 @@ async def scan(check: Any, tz: str) -> bytes | None:
                                  "n": scan_notes(check)}))
 
 
-async def weight(points: list[tuple[datetime, float]], tz: str, target: str) -> bytes | None:
-    from app.bot.ui.widgets import weight_data
+async def weight(ctx: DayContext) -> bytes | None:
+    """«⚖️ Вес» (D-117): те же линия и разницы, что у аппки. Линии короче двух дней — нет."""
+    from zoneinfo import ZoneInfo
 
-    data = weight_data(points, tz, target)
-    return await _draw(weight_svg(json.loads(data)) if data else None)
+    from app.bot.ui.blocks import weight_when
+
+    if len(ctx.line) < 2 or not ctx.weighins:
+        return None
+    tz = ZoneInfo(ctx.weight.timezone)
+    raw = [(x.measured_at.astimezone(tz).date(), x.weight_kg) for x in ctx.weighins]
+    return await _draw(weight_svg(ctx.line, raw, weight_when(ctx), ctx.weight_deltas,
+                                  ctx.goal.target))

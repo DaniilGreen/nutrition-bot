@@ -713,7 +713,12 @@ button.tot-part{cursor:pointer}
 .tot-wnum small{font-size:var(--f-t3);font-weight:400;letter-spacing:0;color:var(--text-muted);
   margin-left:4px}
 .tot-wsub{display:block;font-size:var(--f-caption);color:var(--text-muted);margin:2px 0 var(--s-2)}
-svg.wline{display:block;width:100%;overflow:visible}
+svg.wline{display:block;width:100%;overflow:visible;touch-action:pan-y;cursor:pointer;
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+/* Подпись точки рождается под мышью: анимация появления экрана растила бы её каждый раз. */
+#screen.in .card svg .wl-tip *{animation:none}
+.wl-t1{font-size:14px;font-weight:600;fill:var(--text)}
+.wl-t2{font-size:11px;fill:var(--text-muted);font-variant-numeric:tabular-nums}
 .wl-ax{font-size:11px;fill:var(--text-faint);font-variant-numeric:tabular-nums}
 .tot-btn{display:flex;flex-direction:column;gap:6px;width:100%;border:0;color:var(--text);
   font:inherit;text-align:left;cursor:pointer}
