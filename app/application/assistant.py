@@ -795,7 +795,7 @@ class Assistant:
         return MealCorrected("fix", meal, await self._day_left(user, meal.eaten_at), [old], new)
 
     async def adjust_meal_item(
-        self, user: User, meal_id: int, item_id: int, grams: float
+        self, user: User, meal_id: int, item_id: int, grams: float, *, how: str = "scale"
     ) -> MealCorrected | None:
         """Вес позиции (FR-44): тот же `adjust_item`, что у «✏️ Вес» и шторки аппки (INV-3)."""
         meal = await self._meals.get(user, meal_id)
@@ -803,7 +803,7 @@ class Assistant:
         if meal is None or old is None:
             return None
         old = copy.copy(old)  # репозиторий правит тот же объект — прежний вес теряется
-        res = await self._meals.adjust_item(user, meal_id, item_id, grams)
+        res = await self._meals.adjust_item(user, meal_id, item_id, grams, how=how)
         after = await self._meals.get(user, meal_id) if res else None
         if res is None or after is None:
             return None
@@ -952,7 +952,7 @@ class Assistant:
             hit = next((h for h in hits if all(o.id != h.id for o in olds)), None)
             if hit is None or hit.id is None:
                 continue
-            res = await self.adjust_meal_item(user, meal.id, hit.id, it.grams)
+            res = await self.adjust_meal_item(user, meal.id, hit.id, it.grams, how="typed")
             if res is not None:
                 last = res
                 olds += res.old
@@ -1051,10 +1051,11 @@ class Assistant:
         return counts.get(product_id, 0)
 
     async def adjust_item(
-        self, user: User, meal_id: int, item_id: int, new_grams: float
+        self, user: User, meal_id: int, item_id: int, new_grams: float, *, how: str = "scale"
     ) -> tuple[MealItem, float] | None:
-        """Правка веса позиции из ленты."""
-        return await self._meals.adjust_item(user, meal_id, item_id, new_grams)
+        """Правка веса позиции из ленты. `how` — кто назвал вес (D-116.1): `typed` — человек
+        числом (только это учит штуку каталога), `scale` — множитель или чип, `check` — бот."""
+        return await self._meals.adjust_item(user, meal_id, item_id, new_grams, how=how)
 
     async def delete_weight(self, user: User, log_id: int) -> WeightLog | None:
         return await self._weights.delete(user, log_id)
@@ -1264,7 +1265,8 @@ class Assistant:
         if not adjusted:
             targets = ", ".join(it.name for it in parsed.items if it.name.strip())
             return CorrectionFailed(target=targets, reason="not_found")
-        item, old_grams = adjusted[-1]
+        # D-116.1: ответ один, а правок могло быть несколько — показываем ту, что выучила штуку
+        item, old_grams = next((a for a in adjusted if a[0].learned_piece_g), adjusted[-1])
         stats = await self._stats.daily(user)
         return ItemAdjusted(item=item, old_grams=old_grams, remaining=stats.remaining)
 

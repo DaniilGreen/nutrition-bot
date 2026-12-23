@@ -546,9 +546,13 @@ def item_removed(r: ItemRemoved) -> str:
 def item_adjusted(r: ItemAdjusted) -> str:
     """Коррекция «поправь граммы»: было→стало + обновлённый прогресс."""
     it = r.item
+    was = f" (было {n(it.piece_was_g)})" if it.piece_was_g else ""
+    learned = (  # D-116.1
+        f" Запомнил: штука — {n(it.learned_piece_g)} г{was}." if it.learned_piece_g else ""
+    )
     return (
         f"<h3>✏️ Поправил</h3><p>{e(it.name_snapshot)}: {n(r.old_grams)} → {n(it.grams)} г "
-        f"({n(it.macros.kcal)} ккал).</p><hr/>"
+        f"({n(it.macros.kcal)} ккал).{learned}</p><hr/>"
         + _bars(r.remaining.consumed, r.remaining.goal)
     )
 

@@ -171,8 +171,34 @@ class MealItemORM(Base):
     is_estimate: Mapped[bool] = mapped_column(  # AI-оценка (снапшот) → метка «≈» (INV-13)
         Boolean, default=False, server_default="false"
     )
+    # D-116.2: откуда взят вес и что вернул разбор; NULL — запись до журнала.
+    grams_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    grams_parsed: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pieces: Mapped[float | None] = mapped_column(Float, nullable=True)  # D-116.1
 
     meal: Mapped[MealORM] = relationship(back_populates="items")
+
+
+class MealEditORM(Base):
+    """Журнал правок записей (D-116.3). На приём и позицию — без внешнего ключа: удалённый
+    приём — тоже событие, и строка должна его пережить."""
+
+    __tablename__ = "meal_edits"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    meal_id: Mapped[int] = mapped_column(Integer)
+    item_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    product_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    kind: Mapped[str] = mapped_column(String(16))  # grams/scale/check/remove/replace/delete/restore
+    name_snapshot: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    old_grams: Mapped[float | None] = mapped_column(Float, nullable=True)
+    new_grams: Mapped[float | None] = mapped_column(Float, nullable=True)
+    learned_piece_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    old_piece_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 class WeightLogORM(Base):

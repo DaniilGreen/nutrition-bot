@@ -187,7 +187,9 @@ class PeriodService:
         found = next((c for c in await self.checks(user) if c.key == key), None)
         if found is None or found.fix_grams is None or found.item_id is None:
             return None
-        changed = await self._a.adjust_item(user, found.meal_id, found.item_id, found.fix_grams)
+        changed = await self._a.adjust_item(
+            user, found.meal_id, found.item_id, found.fix_grams, how="check"  # вес — от бота
+        )
         if changed is None:
             return None
         await self.mark(user, key, "fixed")

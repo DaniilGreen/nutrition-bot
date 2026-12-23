@@ -268,9 +268,12 @@ def _format_item_removed(r: ItemRemoved) -> str:
 
 def _format_item_adjusted(r: ItemAdjusted) -> str:
     it = r.item
+    # D-116.1: правка выучила вес штуки — говорим об этом, каталог правится на виду
+    was = f" (было {_n(it.piece_was_g)})" if it.piece_was_g else ""
+    learned = f"\nЗапомнил: штука — {_n(it.learned_piece_g)} г{was}." if it.learned_piece_g else ""
     return (
         f"✏️ Поправил: {_esc(it.name_snapshot)} {_n(r.old_grams)}→{_n(it.grams)} г "
-        f"({_n(it.macros.kcal)} ккал)\n\n{_remaining_block(r.remaining)}"
+        f"({_n(it.macros.kcal)} ккал){learned}\n\n{_remaining_block(r.remaining)}"
     )
 
 

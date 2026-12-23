@@ -13,6 +13,7 @@ from typing import Protocol
 from app.application.dto import ParsedItem, ParsedMessage, PlateReading, ScanReading
 from app.application.entities import (
     Meal,
+    MealEdit,
     MealItem,
     MealPhoto,
     Product,
@@ -138,6 +139,11 @@ class ProductRepo(Protocol):
         """Ручная правка каталога (FR-15) и перерасчёт заготовки (FR-39).
         `is_estimate` по умолчанию False — правка руками снимает «≈»; заготовка
         наследует флаг от сырья. `unit_weight_g=None` — не трогать."""
+        ...
+
+    async def set_unit_weight(self, product_id: int, unit_weight_g: float | None) -> None:
+        """D-116.1: вес штуки, выученный на правке человека (None — вернуть «не задан» при
+        отмене урока). Плотность, источник и «≈» не трогает: это по-прежнему оценка."""
         ...
 
     async def get_recipe(self, product_id: int) -> Recipe | None:
@@ -329,9 +335,21 @@ class MealRepo(Protocol):
         ...
 
     async def update_item(
-        self, user_id: int, meal_id: int, item_id: int, *, grams: float, macros: Macros
+        self, user_id: int, meal_id: int, item_id: int, *, grams: float, macros: Macros,
+        pieces: float | None = None, source: str = "edit",
     ) -> Meal | None:
-        """Обновить вес+КБЖУ одной позиции (коррекция граммовки) и пересчитать тоталы приёма."""
+        """Обновить вес+КБЖУ одной позиции (коррекция граммовки) и пересчитать тоталы приёма.
+        Источник веса теперь `source` (`edit` — человек, `check` — предложил бот), число штук —
+        как решила правка (D-116)."""
+        ...
+
+    async def add_edit(self, edit: MealEdit) -> None:
+        """D-116.3: строка журнала правок."""
+        ...
+
+    async def last_learned(self, user_id: int, meal_id: int, item_id: int) -> MealEdit | None:
+        """D-116.1: последняя замена этой позиции словами, выучившая штуку, — её отменяет
+        «Вернуть». None — такой не было."""
         ...
 
 

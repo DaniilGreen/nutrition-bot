@@ -48,6 +48,55 @@ def size_overrides_catalog(item_name: str, product_name: str) -> bool:
 class GramsResolution:
     grams: float
     assumed: bool
+    source: str = "model"        # D-116.2: откуда взят вес — уходит в `meal_items.grams_source`
+    pieces: float | None = None  # число штук, если вес = штуки × вес штуки (D-116.1)
+
+
+# «Целое число штук»: меняя количество, человек вводит вес почти ровно («4 яйца» — 227 или 230
+# при штуке 56,7). Доля от числа штук, но не больше 0,12 штуки: иначе при большом числе целым
+# выглядит что угодно.
+PIECE_WHOLE = 0.025
+PIECE_WHOLE_CAP = 0.12
+PIECE_SAME = 0.03    # вес позиции всё ещё «штуки × штука каталога»
+PIECE_RATIO = 3.0    # новая штука дальше втрое — опечатка или другая еда, не поправка
+
+
+def _whole(k: float) -> bool:
+    return round(k) >= 1 and abs(k - round(k)) <= min(PIECE_WHOLE * k, PIECE_WHOLE_CAP)
+
+
+def learn_piece(
+    *,
+    old_grams: float,
+    new_grams: float,
+    pieces: float | None,
+    piece_g: float | None,
+    relearn: bool = False,
+    model_piece_g: float | None = None,
+) -> float | None:
+    """Новый вес штуки для каталога по правке веса позиции; None — учиться нечему (D-116.1).
+
+    Чистая функция: какой продукт можно учить и названо ли число самим человеком, решает
+    вызывающий. Сомнение — в пользу «не учиться»: промах стоит человеку повторной правки, а
+    ложное обучение молча портит общий каталог. Поэтому учит только рост веса у целого числа
+    штук: «съел меньше» от «штука мельче» не отличить, а «съел больше» — это целое число штук.
+    `relearn` — прошлая правка этой же позиции уже учила: человек уточняет своё же число
+    (опечатка, передумал), и новое значение принимается в любую сторону."""
+    if not pieces or pieces < 1 or pieces != round(pieces):
+        return None  # «полпиццы», «полтора банана» — число штук не то, от чего считать штуку
+    if not piece_g or piece_g <= 0 or new_grams <= 0 or old_grams <= 0:
+        return None
+    if abs(old_grams - pieces * piece_g) > PIECE_SAME * old_grams:
+        return None  # вес уже не «штуки × штука каталога»: каталог с тех пор выучил другое
+    piece = new_grams / pieces
+    if not piece_g / PIECE_RATIO <= piece <= piece_g * PIECE_RATIO:
+        return None
+    k = new_grams / piece_g
+    if not relearn and (new_grams <= old_grams or _whole(k) or (pieces == 1 and _whole(2 * k))):
+        return None  # «съел меньше», «съел четыре, а не три», «съел полтора» вместо одного
+    if model_piece_g and piece > PACKAGE_RATIO * model_piece_g:
+        return None  # такую штуку цепочка приняла бы за упаковку и обошла (шаг 2)
+    return round(piece, 1) if piece < 10 else float(round(piece))
 
 
 def resolve_grams(
@@ -64,23 +113,29 @@ def resolve_grams(
 ) -> GramsResolution:
     # 1. Явный вес/объём ("250 грамм", "200 мл" ~ 200 г для MVP).
     if unit in ("g", "ml") and grams_estimate is not None:
-        return GramsResolution(grams=grams_estimate, assumed=False)
+        return GramsResolution(grams=grams_estimate, assumed=False, source="stated")
 
     # 2. Счёт штук ("два банана").
     if unit == "piece" and quantity is not None:
-        piece = product_unit_weight_g or parsed_unit_weight_g
+        piece, pieces = product_unit_weight_g or parsed_unit_weight_g, quantity
         if (
             product_unit_weight_g
             and parsed_unit_weight_g
             and product_unit_weight_g > PACKAGE_RATIO * parsed_unit_weight_g
         ):
-            piece = parsed_unit_weight_g  # в каталоге упаковка: «вся пачка» придёт её весом
+            # в каталоге упаковка: «вся пачка» придёт её весом. Штука тут не каталожная —
+            # число штук не запоминаем, правка такой позиции каталог не учит (D-116.1).
+            piece, pieces = parsed_unit_weight_g, None
         if piece is not None:
-            return GramsResolution(grams=quantity * piece, assumed=False)
+            return GramsResolution(
+                grams=quantity * piece, assumed=False, source="pieces", pieces=pieces
+            )
         if grams_estimate is not None:
             # нет веса штуки, но LLM оценил суммарные граммы — доверяем оценке, не дефолту 100
             return GramsResolution(grams=grams_estimate, assumed=True)
-        return GramsResolution(grams=quantity * DEFAULT_PIECE_WEIGHT_G, assumed=True)
+        return GramsResolution(
+            grams=quantity * DEFAULT_PIECE_WEIGHT_G, assumed=True, source="default"
+        )
 
     # 3. Порция с курируемым размером (для блюд — самый точный путь).
     if (
@@ -89,7 +144,9 @@ def resolve_grams(
         and product_portion_sizes
         and portion_hint in product_portion_sizes
     ):
-        return GramsResolution(grams=product_portion_sizes[portion_hint], assumed=False)
+        return GramsResolution(
+            grams=product_portion_sizes[portion_hint], assumed=False, source="size"
+        )
 
     # 3.5 Порция с LLM-размерами под конкретное блюдо (реальные граммы S/M/L, не множитель).
     #     Нейронка предлагает размеры пер-блюдо (круассан 80/120/160 ≠ суп) — точнее множителя.
@@ -99,14 +156,19 @@ def resolve_grams(
         and parsed_portion_sizes
         and portion_hint in parsed_portion_sizes
     ):
-        return GramsResolution(grams=parsed_portion_sizes[portion_hint], assumed=True)
+        return GramsResolution(
+            grams=parsed_portion_sizes[portion_hint], assumed=True, source="size"
+        )
 
     # 4. Порция с размером, без пресетов (курируемых и LLM): масштабируем базу множителем.
     #    Запасной путь — база (дефолт продукта/grams) × фактор. ponytail: грубо, если LLM не дал размеры.
     if unit == "portion" and portion_hint is not None:
         base = product_default_portion_g or grams_estimate or DEFAULT_PORTION_G
         factor = PORTION_FALLBACK_FACTOR.get(portion_hint, 1.0)
-        return GramsResolution(grams=base * factor, assumed=True)
+        own = not product_default_portion_g and grams_estimate  # база — оценка модели
+        return GramsResolution(
+            grams=base * factor, assumed=True, source="model" if own else "default"
+        )
 
     # 5. Явные граммы (не порция) — страховка для unit=unknown с числом.
     if grams_estimate is not None:
@@ -114,4 +176,4 @@ def resolve_grams(
 
     # 6. Последний дефолт.
     base = product_default_portion_g or DEFAULT_PORTION_G
-    return GramsResolution(grams=base, assumed=True)
+    return GramsResolution(grams=base, assumed=True, source="default")

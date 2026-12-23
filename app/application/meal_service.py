@@ -23,6 +23,7 @@ from functools import reduce
 from app.application.dto import ParsedItem, ParsedMessage, SetPick, Unit
 from app.application.entities import (
     Meal,
+    MealEdit,
     MealItem,
     Product,
     Recipe,
@@ -62,7 +63,12 @@ from app.domain.plausibility import (
     is_alcoholic,
     vet_macros,
 )
-from app.domain.portions import GramsResolution, resolve_grams, size_overrides_catalog
+from app.domain.portions import (
+    GramsResolution,
+    learn_piece,
+    resolve_grams,
+    size_overrides_catalog,
+)
 from app.domain.prefs import day_start
 from app.domain.stated_amount import stated_grams, stated_total
 from app.domain.timeframe import day_bounds_utc
@@ -188,6 +194,8 @@ class MealService:
                         macros=clamp_macros(stated_macros),
                         product_id=None,
                         is_estimate=stated_estimate,
+                        grams_source="kbju",
+                        grams_parsed=parsed_item.grams,
                     )
                 )
                 estimated = estimated or stated_estimate
@@ -196,7 +204,8 @@ class MealService:
                 parsed_item = replace(parsed_item, name="яйца", canonical_key="egg")  # D-111
             product = await self._resolve_product(parsed_item)
             estimated = estimated or product.is_estimate
-            grams = _grams_for(parsed_item, product)
+            weight = _weight_of(parsed_item, product)
+            grams = weight.grams
             macros = _item_macros(parsed_item, product, grams)
             # D-103: строка дня — имя из каталога, как бы продукт ни назвали: одна банка — одна
             # строка. Новый продукт и так назван словами человека (`_resolve_product`).
@@ -217,6 +226,10 @@ class MealService:
                     product_id=product.id,
                     # INV-13: метка «≈» на оценочной позиции; вес на глаз — тоже оценка
                     is_estimate=product.is_estimate or item_guessed,
+                    # D-116.2: вес на глаз по фото — оценка модели, что бы ни стояло в единицах
+                    grams_source="model" if item_guessed else weight.source,
+                    grams_parsed=parsed_item.grams,
+                    pieces=None if item_guessed else weight.pieces,
                 )
             )
             estimated = estimated or item_guessed
@@ -233,6 +246,7 @@ class MealService:
         old = next((i for i in (meal.items if meal else []) if i.id == item_id), None)
         if meal is None or old is None or not parsed.items:
             return None
+        kept = False  # вес не назван и остался прежним
         if len(parsed.items) == 1 and old.grams > 0:
             it = parsed.items[0]
             named = (it.unit in (Unit.GRAM, Unit.ML) and it.grams) or (
@@ -240,21 +254,151 @@ class MealService:
             ) or it.total_kcal
             if not named:
                 it.unit, it.grams, it.quantity, it.portion_hint = Unit.GRAM, old.grams, None, None
+                kept = True
+        said_count = parsed.items[0].quantity if len(parsed.items) == 1 else None
         items, _ = await self._build_items(parsed, raw_input)
-        return await self._meals.replace_item(user_id, meal_id, item_id, items)
+        lesson = None
+        if len(items) == 1:
+            new, same = items[0], items[0].product_id == old.product_id
+            if kept:  # D-116.2: вес прежний — и происхождение его прежнее
+                new.grams_source, new.grams_parsed = old.grams_source, old.grams_parsed
+                new.pieces = old.pieces if same else None
+            elif same and new.grams_source == "stated" and said_count in (None, old.pieces):
+                # D-116.1: «это 180 грамм» про ту же еду — та же правка веса, что числом в поле.
+                # Назвал и другое число штук («2 ролла по 90») — это уже не про штуку прежних.
+                lesson = await self._piece_lesson(old, new.grams)
+                if lesson:
+                    new.grams_source, new.pieces = "edit", old.pieces
+        old_name, old_grams, old_product = old.name_snapshot, old.grams, old.product_id
+        meal = await self._meals.replace_item(user_id, meal_id, item_id, items)
+        if meal is None:
+            return None
+        learned, was = await self._teach(old_product, lesson)
+        await self._meals.add_edit(MealEdit(
+            user_id=user_id, meal_id=meal_id, kind="replace", item_id=item_id,
+            product_id=old_product,
+            name_snapshot=f"{old_name} → {', '.join(i.name_snapshot for i in items)}",
+            old_grams=old_grams, new_grams=round(sum(i.grams for i in items), 1),
+            learned_piece_g=learned, old_piece_g=was,
+        ))
+        if learned is None:
+            return meal
+        return replace(meal, items=[  # копии: строка «запомнил» живёт один ответ
+            replace(i, learned_piece_g=learned, piece_was_g=was)
+            if i.product_id == old_product and i.grams_source == "edit" else i
+            for i in meal.items
+        ])
+
+    async def _piece_lesson(
+        self, item: MealItem, new_grams: float
+    ) -> tuple[float, float | None] | None:
+        """D-116.1: чему правка веса учит каталог — (новая штука, прежняя); None — ничему.
+        Каталог здесь не пишется: сперва запись, потом урок (`_teach`). Учится только
+        продукт-оценка: штуку с этикетки, из рецепта и поставленную руками правка не трогает."""
+        if not item.pieces or item.product_id is None:
+            return None
+        product = await self._products.get_by_id(item.product_id)
+        if product is None or product.source != "llm" or not product.is_estimate:
+            return None
+        learned = learn_piece(
+            old_grams=item.grams, new_grams=new_grams, pieces=item.pieces,
+            # штуки в каталоге нет — считали по штуке модели, она и есть прежняя
+            piece_g=product.unit_weight_g or item.grams / item.pieces,
+            # прошлая правка этой позиции уже учила (иначе штук у неё не осталось бы)
+            relearn=item.grams_source == "edit",
+            model_piece_g=item.grams_parsed / item.pieces if item.grams_parsed else None,
+        )
+        return None if learned is None else (learned, product.unit_weight_g)
+
+    async def _teach(
+        self, product_id: int | None, lesson: tuple[float, float | None] | None
+    ) -> tuple[float | None, float | None]:
+        """Записать урок в каталог — после того, как запись приёма удалась."""
+        if lesson is None or product_id is None:
+            return None, None
+        await self._products.set_unit_weight(product_id, lesson[0])
+        return lesson
+
+    async def _set_grams(
+        self, user_id: int, meal_id: int, item: MealItem, new_grams: float, *, how: str
+    ) -> tuple[MealItem, float] | None:
+        """Правка веса позиции: снапшот масштабируется (INV-3), штука учится (D-116.1), строка
+        в журнал (D-116.3). `how` — кто назвал вес: `typed` — человек числом (только это учит
+        каталог), `scale` — множитель, чип, шаг («съел больше или меньше»), `check` — предложил
+        бот. None — позицию успели убрать."""
+        assert item.id is not None
+        # Прежний вес и штуки забираем ДО записи: репозиторий может обновить тот же объект.
+        old_grams, parsed_grams = item.grams, item.grams_parsed
+        if new_grams == old_grams:
+            return replace(item), old_grams  # тот же вес — не правка: ни источника, ни журнала
+        lesson = await self._piece_lesson(item, new_grams) if how == "typed" else None
+        new_macros = _scaled(item, new_grams)
+        # Штуки остаются, только если правка выучила штуку: тогда вес снова «штуки × штука».
+        # Иначе число штук — уже догадка, и учиться от неё нельзя.
+        pieces = item.pieces if lesson else None
+        source = "check" if how == "check" else "edit"
+        after = await self._meals.update_item(
+            user_id, meal_id, item.id, grams=new_grams, macros=new_macros, pieces=pieces,
+            source=source,
+        )
+        if after is None or all(i.id != item.id for i in after.items):
+            return None
+        learned, was = await self._teach(item.product_id, lesson)
+        await self._meals.add_edit(MealEdit(
+            user_id=user_id, meal_id=meal_id, item_id=item.id, product_id=item.product_id,
+            kind={"typed": "grams", "check": "check"}.get(how, "scale"),
+            name_snapshot=item.name_snapshot, old_grams=old_grams, new_grams=new_grams,
+            learned_piece_g=learned, old_piece_g=was,
+        ))
+        updated = MealItem(
+            name_snapshot=item.name_snapshot,
+            grams=new_grams,
+            macros=new_macros,
+            product_id=item.product_id,
+            is_estimate=item.is_estimate,
+            id=item.id,
+            grams_source=source,
+            grams_parsed=parsed_grams,
+            pieces=pieces,
+            learned_piece_g=learned,
+            piece_was_g=was,
+        )
+        return updated, old_grams
 
     async def restore(self, meal: Meal) -> Meal:
-        """«Вернуть» (MA-INV-69): приём как был до удаления — время, снапшоты, имя набора."""
-        return await self._meals.add(Meal(
+        """«Вернуть» (MA-INV-69): приём как был до удаления — время, снапшоты, имя набора.
+        Заодно отменяется урок, который выучила отменяемая правка словами (D-116.1)."""
+        back = await self._meals.add(Meal(
             user_id=meal.user_id, eaten_at=meal.eaten_at, input_type=meal.input_type,
             raw_input=meal.raw_input,
             items=[MealItem(name_snapshot=i.name_snapshot, grams=i.grams, macros=i.macros,
-                            product_id=i.product_id, is_estimate=i.is_estimate)
+                            product_id=i.product_id, is_estimate=i.is_estimate,
+                            grams_source=i.grams_source, grams_parsed=i.grams_parsed,
+                            pieces=i.pieces)
                    for i in meal.items],
             source_confidence=meal.source_confidence, totals=meal.totals,
             estimated=meal.estimated, template_name=meal.template_name,
             template_at=meal.template_at,  # FR-47: возврат старой версии набор не откатывает
         ))
+        if meal.id is not None and back.id is not None:
+            await self._unlearn(meal)
+            await self._meals.add_edit(MealEdit(  # D-116.3: без неё журнал читался бы как удаление
+                user_id=meal.user_id, meal_id=back.id, kind="restore",
+                name_snapshot=f"возврат приёма {meal.id}",
+            ))
+        return back
+
+    async def _unlearn(self, snapshot: Meal) -> None:
+        """Правка словами выучила штуку, и человек нажал «Вернуть»: урок уходит вместе с
+        правкой — если каталог с тех пор не выучил другое."""
+        assert snapshot.id is not None
+        for item in snapshot.items:
+            if item.id is None or item.product_id is None:
+                continue
+            edit = await self._meals.last_learned(snapshot.user_id, snapshot.id, item.id)
+            product = await self._products.get_by_id(item.product_id) if edit else None
+            if edit and product and product.unit_weight_g == edit.learned_piece_g:
+                await self._products.set_unit_weight(item.product_id, edit.old_piece_g)
 
     async def recent(self, user: User, limit: int = 10) -> list[Meal]:
         return await self._meals.list_recent(_require_id(user), limit)
@@ -315,6 +459,8 @@ class MealService:
                     macros=_times(it.macros, times),
                     product_id=it.product_id,
                     is_estimate=it.is_estimate,
+                    grams_source="copy",  # D-116.2; штуки едут с копией — её правка тоже учит
+                    pieces=it.pieces * times if it.pieces else None,
                 )
                 for it in src.items
             ],
@@ -363,6 +509,8 @@ class MealService:
                     macros=macros,
                     product_id=it.product_id,
                     is_estimate=it.is_estimate,
+                    grams_source="copy",
+                    pieces=it.pieces if k == 1.0 else None,
                 )
             ],
             source_confidence=src.source_confidence,
@@ -420,6 +568,7 @@ class MealService:
             macros=macros,
             product_id=product.id,
             is_estimate=product.is_estimate,
+            grams_source="copy",
         )
         meal = Meal(
             user_id=_require_id(user),
@@ -435,7 +584,7 @@ class MealService:
         return twin or await self._meals.add(meal)
 
     async def adjust_item(
-        self, user: User, meal_id: int, item_id: int, new_grams: float
+        self, user: User, meal_id: int, item_id: int, new_grams: float, *, how: str = "scale"
     ) -> tuple[MealItem, float] | None:
         """Поправить вес конкретной позиции (MA-INV-22: правка достижима после
         ухода карточки «Записал»).
@@ -452,35 +601,43 @@ class MealService:
         # Стейтед-позицию без веса масштабировать не от чего: доли нет.
         if item is None or not item.grams or item.grams <= 0:
             return None
-        # Прежний вес забираем ДО записи: репозиторий может обновить тот же
-        # объект, и после вызова item.grams уже новый.
-        old_grams = item.grams
-        new_macros = _scaled(item, new_grams)
-        await self._meals.update_item(
-            user_id, meal_id, item_id, grams=new_grams, macros=new_macros
-        )
-        updated = MealItem(
-            name_snapshot=item.name_snapshot,
-            grams=new_grams,
-            macros=new_macros,
-            product_id=item.product_id,
-            is_estimate=item.is_estimate,
-            id=item.id,
-        )
-        return updated, old_grams
+        # `how` по умолчанию — безопасное «не число от человека»: каталог учит только вызов,
+        # который явно сказал `typed` (D-116.1).
+        return await self._set_grams(user_id, meal_id, item, new_grams, how=how)
 
     async def get(self, user: User, meal_id: int) -> Meal | None:
         """Приём по идентификатору, только свой."""
         return await self._meals.get(_require_id(user), meal_id)
 
     async def delete_last(self, user: User) -> Meal | None:
-        return await self._meals.delete_last(_require_id(user))
+        return await self._deleted(await self._meals.delete_last(_require_id(user)))
 
     async def delete(self, user: User, meal_id: int) -> Meal | None:
-        return await self._meals.delete(_require_id(user), meal_id)
+        return await self._deleted(await self._meals.delete(_require_id(user), meal_id))
+
+    async def _deleted(self, meal: Meal | None) -> Meal | None:
+        if meal is not None and meal.id is not None:  # D-116.3
+            await self._meals.add_edit(MealEdit(
+                user_id=meal.user_id, meal_id=meal.id, kind="delete",
+                name_snapshot=", ".join(i.name_snapshot for i in meal.items),
+                old_grams=round(sum(i.grams for i in meal.items), 1),
+            ))
+        return meal
+
+    async def _removed(self, user_id: int, meal_id: int, item: MealItem) -> None:
+        await self._meals.add_edit(MealEdit(  # D-116.3
+            user_id=user_id, meal_id=meal_id, kind="remove", item_id=item.id,
+            product_id=item.product_id, name_snapshot=item.name_snapshot, old_grams=item.grams,
+        ))
 
     async def remove_item(self, user: User, meal_id: int, item_id: int) -> Meal | None:
-        return await self._meals.remove_item(_require_id(user), meal_id, item_id)
+        user_id = _require_id(user)
+        before = await self._meals.get(user_id, meal_id)
+        item = next((i for i in (before.items if before else []) if i.id == item_id), None)
+        after = await self._meals.remove_item(user_id, meal_id, item_id)
+        if item is not None:
+            await self._removed(user_id, meal_id, item)
+        return after
 
     async def remove_item_by_name(self, user: User, name: str) -> MealItem | None:
         """Коррекция «удали X»: снять самую свежую позицию, чьё имя совпало с name."""
@@ -492,6 +649,7 @@ class MealService:
         meal, item = found
         assert meal.id is not None and item.id is not None
         await self._meals.remove_item(user_id, meal.id, item.id)
+        await self._removed(user_id, meal.id, item)
         return item
 
     async def adjust_item_by_name(
@@ -509,20 +667,7 @@ class MealService:
             return None
         meal, item = found
         assert meal.id is not None and item.id is not None
-        old_grams = item.grams
-        new_macros = _scaled(item, new_grams)
-        await self._meals.update_item(
-            user_id, meal.id, item.id, grams=new_grams, macros=new_macros
-        )
-        updated = MealItem(
-            name_snapshot=item.name_snapshot,
-            grams=new_grams,
-            macros=new_macros,
-            product_id=item.product_id,
-            is_estimate=item.is_estimate,
-            id=item.id,
-        )
-        return (updated, old_grams)
+        return await self._set_grams(user_id, meal.id, item, new_grams, how="typed")
 
     async def resolves_to_existing(self, parsed_item: ParsedItem) -> bool:
         """Возьмёт ли запись эту позицию из каталога — та же логика, что `_resolve_product`,
@@ -676,6 +821,7 @@ class MealService:
                     name_snapshot=it.name_snapshot, grams=grams,
                     macros=_times(it.macros, grams / it.grams),
                     product_id=it.product_id, is_estimate=it.is_estimate,
+                    grams_source="copy",
                 ))
             elif pick.product_id is not None:
                 product = await self._products.get_by_id(pick.product_id)
@@ -687,6 +833,7 @@ class MealService:
                     macros=clamp_macros(raw) if is_alcoholic(product.display_name)
                     else vet_macros(raw),
                     product_id=product.id, is_estimate=product.is_estimate,
+                    grams_source="copy",
                 ))
         if not items:
             return None
@@ -1066,7 +1213,12 @@ class ItemPreview:
 
 
 def _grams_for(parsed_item: ParsedItem, product: Product) -> float:
-    """Граммы позиции — одна цепочка для записи и предпросмотра (INV-7).
+    """Граммы позиции — для предпросмотра; запись берёт и происхождение (`_weight_of`)."""
+    return _weight_of(parsed_item, product).grams
+
+
+def _weight_of(parsed_item: ParsedItem, product: Product) -> GramsResolution:
+    """Граммы позиции и откуда они — одна цепочка для записи и предпросмотра (INV-7, D-116.2).
 
     Шаг «явный вес»: объём или вес, названный прямо в имени, старше любой оценки модели. Реальный
     случай — «Пиво Сайгон 0.3 л» записалось как 500 г: модель поставила объём в имя, а граммовку
@@ -1083,7 +1235,7 @@ def _grams_for(parsed_item: ParsedItem, product: Product) -> float:
         counted=parsed_item.unit in (Unit.PIECE, Unit.PORTION),
     )
     if said is not None:
-        resolution = GramsResolution(grams=said, assumed=False)
+        resolution = GramsResolution(grams=said, assumed=False, source="stated")
     else:
         # D-115.2: «2 больших бургера» — вес штуки общего каталога («бургер» 150 г) описывает
         # другую штуку; модель дала свой вес — он и главнее.
@@ -1101,7 +1253,13 @@ def _grams_for(parsed_item: ParsedItem, product: Product) -> float:
             product_portion_sizes=product.portion_sizes,
             parsed_portion_sizes=parsed_item.portion_options,
         )
-    return clamp_grams(resolution.grams)  # INV-11.2: граммы в санитарные границы
+        if own_piece:  # штука не каталожная — число штук не храним, каталог на ней не учим
+            resolution = replace(resolution, pieces=None)
+    return replace(
+        resolution,
+        grams=clamp_grams(resolution.grams),  # INV-11.2: граммы в санитарные границы
+        source="label" if parsed_item.from_label else resolution.source,
+    )
 
 
 def _item_macros(parsed_item: ParsedItem, product: Product, grams: float) -> Macros:

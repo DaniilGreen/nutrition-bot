@@ -565,6 +565,10 @@
 
   /* Записали в открытый день — обычная карточка «Записал». В другой — тост с отменой,
      экран на месте (§6.25). */
+  /* D-116.1: правка веса выучила вес штуки в каталоге — говорим об этом, а не правим молча. */
+  function learnedText(g, was) {
+    return g ? ' Запомнил: штука — ' + n(g) + ' г' + (was ? ' (было ' + n(was) + ')' : '') + '.' : '';
+  }
   var DUP_TEXT = 'Это уже записано только что — второй раз не добавляю.';
 
   function logged(r, toDaysAgo) {
@@ -658,7 +662,10 @@
       if (t.dataset.sfix) return entryAct(sh, 'fix');
       if (t.dataset.sfixopen) { sh.fixOpen = true; return paintSheet(); }
     }
-    if (t.dataset.sg) { sh.pick = Number(t.dataset.sg); sh.own = false; return paintSheet(); }
+    if (t.dataset.sg) {
+      sh.pick = Number(t.dataset.sg); sh.own = false; sh.typed = false;
+      return paintSheet();
+    }
     if (t.dataset.sown) { sh.own = true; return paintSheet(); }
     if (t.dataset.sto != null) { sh.to = Number(t.dataset.sto); return paintSheet(); }
     if (t.dataset.sgo) return sheetWrite();
@@ -711,6 +718,7 @@
     var sv = document.getElementById('ssave'), typed = Number(e.target.value);
     if (sv) sv.textContent = 'Сохранить · ' + n(typed) + ' г';
     state.sheet.pick = typed;
+    state.sheet.typed = true;
     if (state.sheet.mode === 'entry') {  // поле видно всегда (D-MA-31): кнопка и чипы — следом
       if (sv) sv.hidden = typed === Math.round(state.sheet.base);
       sheetEl.querySelectorAll('[data-sg]').forEach(function (c) {
@@ -833,7 +841,9 @@
     var req;
     if (what === 'save') {
       req = send(base, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-                         body: JSON.stringify({ grams: g }) });
+                         /* typed: число набрано в поле, а не выбрано чипом. Только оно учит
+                            вес штуки каталога (D-116.1): чип — это «съел больше или меньше». */
+                         body: JSON.stringify({ grams: g, typed: !!sh.typed }) });
     } else if (what === 'again') {
       req = send(base + '/repeat', {
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': keyFor(key) },
@@ -856,9 +866,12 @@
       if (what === 'remove') {
         restoreToast('Убрал ' + sh.title + '.' + (r.meal ? '' : ' Запись опустела, удалил её.'), r.undo);
       } else if (what === 'save') {
-        toast(sh.title + ': было ' + n(r.old_grams) + ' г, стало ' + n(r.item.grams) + ' г.');
+        toast(sh.title + ': было ' + n(r.old_grams) + ' г, стало ' + n(r.item.grams) + ' г.' +
+          learnedText(r.item.learned_piece_g, r.item.piece_was_g));
       } else {
-        toast('Поправил: ' + mealTitle(r.meal) + '.');
+        var taught = (r.meal.items || []).filter(function (i) { return i.learned_piece_g; })[0];
+        toast('Поправил: ' + mealTitle(r.meal) + '.' +
+          learnedText(taught && taught.learned_piece_g, taught && taught.piece_was_g));
         state.open[r.meal.id] = true;
       }
       renderDay();
@@ -4905,7 +4918,7 @@
       toast('Убрал: ' + (res.names || []).join(', ') + '.');
     } else if (res.kind === 'item_adjusted') {
       toast(res.name + ': было ' + n(res.old_grams) + ' г, стало ' +
-            n(res.grams) + ' г.');
+            n(res.grams) + ' г.' + learnedText(res.learned_piece_g, res.piece_was_g));
     } else if (res.kind === 'correction_failed') {
       toast(res.message, true);
     } else if (res.kind === 'recipe') {

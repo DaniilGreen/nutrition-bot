@@ -838,6 +838,8 @@ def _result_json(
             "name": result.item.name_snapshot,
             "grams": round(result.item.grams, 1),
             "old_grams": round(result.old_grams, 1),
+            "learned_piece_g": result.item.learned_piece_g,  # D-116.1
+            "piece_was_g": result.item.piece_was_g,
             "totals": remaining_json(result.remaining),
         }
 
@@ -955,7 +957,10 @@ async def adjust_item(
     if not 0 < grams <= 5000:
         raise bad_request("bad_grams", "Вес вне разумных пределов.")
 
-    changed = await assistant.adjust_item(user, meal_id, item_id, grams)
+    # D-116.1: `typed` — число набрано в поле, а не выбрано чипом «½ · ×1,5 · ×2». Только
+    # набранное число учит вес штуки каталога; клиент без флага (старый кэш) не учит ничего.
+    how = "typed" if body.get("typed") is True else "scale"
+    changed = await assistant.adjust_item(user, meal_id, item_id, grams, how=how)
     if changed is None:
         raise not_found("item_not_found", "Позицию не найти или у неё нет веса.")
     item, old_grams = changed

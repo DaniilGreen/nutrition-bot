@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.entities import (
     Meal,
+    MealEdit,
     MealItem,
     MealPhoto,
     Product,
@@ -30,6 +31,7 @@ from app.infrastructure.db.models import (
     ClosedDayORM,
     GoalHistoryORM,
     LlmSpendORM,
+    MealEditORM,
     MealItemORM,
     MealORM,
     MealPhotoORM,
@@ -94,6 +96,9 @@ def _meal_to_domain(o: MealORM) -> Meal:
                 grams=i.grams,
                 macros=Macros(i.kcal, i.protein, i.fat, i.carb),
                 is_estimate=i.is_estimate,
+                grams_source=i.grams_source,
+                grams_parsed=i.grams_parsed,
+                pieces=i.pieces,
             )
             for i in o.items
         ],
@@ -332,6 +337,12 @@ class SqlProductRepo:
             orm.unit_weight_g = unit_weight_g  # FR-39: перегатовил на другое число порций
         await self._s.flush()
         return _product_to_domain(orm)
+
+    async def set_unit_weight(self, product_id: int, unit_weight_g: float | None) -> None:
+        orm = await self._s.get(ProductORM, product_id)
+        if orm is not None:
+            orm.unit_weight_g = unit_weight_g
+            await self._s.flush()
 
     async def get_recipe(self, product_id: int) -> Recipe | None:
         rows = (
@@ -705,6 +716,9 @@ class SqlMealRepo:
                 fat=i.macros.fat,
                 carb=i.macros.carb,
                 is_estimate=i.is_estimate,
+                grams_source=i.grams_source,
+                grams_parsed=i.grams_parsed,
+                pieces=i.pieces,
             )
             for i in meal.items
         ]
@@ -886,6 +900,7 @@ class SqlMealRepo:
                 product_id=it.product_id, name_snapshot=it.name_snapshot, grams=it.grams,
                 kcal=it.macros.kcal, protein=it.macros.protein, fat=it.macros.fat,
                 carb=it.macros.carb, is_estimate=it.is_estimate,
+                grams_source=it.grams_source, grams_parsed=it.grams_parsed, pieces=it.pieces,
             ))
         orm.total_kcal = round(sum(i.kcal for i in orm.items), 1)
         orm.total_protein = round(sum(i.protein for i in orm.items), 1)
@@ -895,7 +910,8 @@ class SqlMealRepo:
         return _meal_to_domain(orm)
 
     async def update_item(
-        self, user_id: int, meal_id: int, item_id: int, *, grams: float, macros: Macros
+        self, user_id: int, meal_id: int, item_id: int, *, grams: float, macros: Macros,
+        pieces: float | None = None, source: str = "edit",
     ) -> Meal | None:
         # FR-47: та же блокировка записи, что у слияния, — итоги считаются по свежим позициям.
         res = await self._s.execute(self._locked(user_id, [meal_id]))
@@ -906,6 +922,7 @@ class SqlMealRepo:
         if item is None:
             return _meal_to_domain(orm)
         item.grams = grams
+        item.grams_source, item.pieces = source, pieces  # D-116: кто назвал вес
         item.kcal, item.protein, item.fat, item.carb = (
             macros.kcal, macros.protein, macros.fat, macros.carb,
         )
@@ -915,6 +932,36 @@ class SqlMealRepo:
         orm.total_carb = round(sum(i.carb for i in orm.items), 1)
         await self._s.flush()
         return _meal_to_domain(orm)
+
+    async def add_edit(self, edit: MealEdit) -> None:
+        self._s.add(MealEditORM(
+            user_id=edit.user_id, meal_id=edit.meal_id, item_id=edit.item_id,
+            product_id=edit.product_id, kind=edit.kind,
+            name_snapshot=(edit.name_snapshot or "")[:255] or None,
+            old_grams=edit.old_grams, new_grams=edit.new_grams,
+            learned_piece_g=edit.learned_piece_g, old_piece_g=edit.old_piece_g,
+        ))
+        await self._s.flush()
+
+    async def last_learned(self, user_id: int, meal_id: int, item_id: int) -> MealEdit | None:
+        o = (await self._s.execute(
+            select(MealEditORM)
+            .where(
+                MealEditORM.user_id == user_id, MealEditORM.meal_id == meal_id,
+                MealEditORM.item_id == item_id, MealEditORM.kind == "replace",
+                MealEditORM.learned_piece_g.is_not(None),
+            )
+            .order_by(MealEditORM.id.desc())
+            .limit(1)
+        )).scalar_one_or_none()
+        if o is None:
+            return None
+        return MealEdit(
+            user_id=o.user_id, meal_id=o.meal_id, kind=o.kind, item_id=o.item_id,
+            product_id=o.product_id, name_snapshot=o.name_snapshot, old_grams=o.old_grams,
+            new_grams=o.new_grams, learned_piece_g=o.learned_piece_g, old_piece_g=o.old_piece_g,
+            created_at=o.created_at,
+        )
 
     async def _delete_orm(self, orm: MealORM | None) -> Meal | None:
         if orm is None:

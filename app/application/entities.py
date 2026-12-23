@@ -73,6 +73,32 @@ class MealItem:
     product_id: int | None = None
     is_estimate: bool = False  # AI-оценка плотности (снапшот) → метка «≈» в карточке (INV-13)
     id: int | None = None
+    # D-116.2: откуда взят вес (stated/pieces/size/model/default/label/kbju/copy/edit) и что
+    # вернул разбор до цепочки INV-7. None — запись до журнала.
+    grams_source: str | None = None
+    grams_parsed: float | None = None
+    pieces: float | None = None  # число штук, если вес = штуки × вес штуки (D-116.1)
+    # Не хранятся, живут один ответ: правка веса выучила штуку каталога и какой та была.
+    learned_piece_g: float | None = None
+    piece_was_g: float | None = None
+
+
+@dataclass
+class MealEdit:
+    """D-116.3: строка журнала правок. `kind`: grams (вес назван числом) / scale (множитель,
+    чип, шаг) / check (вес предложил бот) / remove / replace / delete / restore."""
+
+    user_id: int
+    meal_id: int
+    kind: str
+    item_id: int | None = None
+    product_id: int | None = None
+    name_snapshot: str | None = None
+    old_grams: float | None = None
+    new_grams: float | None = None
+    learned_piece_g: float | None = None
+    old_piece_g: float | None = None  # штука каталога до урока — чтобы «Вернуть» его отменил
+    created_at: datetime | None = None
 
 
 @dataclass

@@ -56,6 +56,9 @@ def item_json(item: MealItem) -> dict[str, Any]:
         "fat_g": round(item.macros.fat, 1),
         "carb_g": round(item.macros.carb, 1),
         "product_id": item.product_id,
+        # D-116.1: правка веса выучила штуку каталога — фронт скажет об этом в тосте.
+        "learned_piece_g": item.learned_piece_g,
+        "piece_was_g": item.piece_was_g,
         # INV-13: «≈» рисует фронт по этому флагу. Скрыть его нельзя —
         # пользователь обязан видеть, где цифра оценочная.
         "is_estimate": item.is_estimate,

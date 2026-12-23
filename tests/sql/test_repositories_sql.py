@@ -679,3 +679,67 @@ async def test_бланк_у_замера_и_сирота_после_удале�
     orphans = [x.id for x in await repo.orphans(later, 50)]
     assert a.id in orphans and b.id in orphans
     assert (await repo.get(a.id)).scan_id is None
+
+
+async def test_происхождение_веса_и_журнал_правок_ходят_через_базу(session):
+    """D-116: источник веса, число штук и граммы разбора переживают запись и чтение; правка
+    веса помечает позицию `edit`; журнал пишется и переживает удаление приёма; вес штуки
+    меняется, не трогая плотность, источник и «≈»."""
+    from sqlalchemy import select
+
+    from app.application.entities import MealEdit
+    from app.infrastructure.db.models import MealEditORM
+
+    u = await _user(session, 900116)
+    products, meals = SqlProductRepo(session), SqlMealRepo(session)
+    roll = await products.create(Product(
+        canonical_key="sql_roll_116", display_name="СКЛ спринг-ролл", density=_density(140),
+        unit_weight_g=40, source="llm", is_estimate=True,
+    ))
+    m = Macros(kcal=168, protein=9.6, fat=3.6, carb=24)
+    meal = await meals.add(Meal(
+        user_id=u.id, eaten_at=datetime.now(UTC), input_type="voice", raw_input="три ролла",
+        items=[MealItem(name_snapshot=roll.display_name, grams=120, macros=m, product_id=roll.id,
+                        grams_source="pieces", grams_parsed=210, pieces=3)],
+        source_confidence=1.0, totals=m,
+    ))
+    session.expire_all()
+    stored = (await meals.get(u.id, meal.id)).items[0]
+    assert (stored.grams_source, stored.grams_parsed, stored.pieces) == ("pieces", 210, 3)
+
+    await meals.update_item(u.id, meal.id, stored.id, grams=180,
+                            macros=Macros(kcal=252, protein=14.4, fat=5.4, carb=36), pieces=3)
+    await products.set_unit_weight(roll.id, 60)
+    await meals.add_edit(MealEdit(
+        user_id=u.id, meal_id=meal.id, kind="grams", item_id=stored.id, product_id=roll.id,
+        name_snapshot=roll.display_name, old_grams=120, new_grams=180, learned_piece_g=60,
+        old_piece_g=40,
+    ))
+    assert await meals.last_learned(u.id, meal.id, stored.id) is None  # только замена словами
+    session.expire_all()
+    after = (await meals.get(u.id, meal.id)).items[0]
+    assert (after.grams, after.grams_source, after.grams_parsed, after.pieces) == (
+        180, "edit", 210, 3)
+    taught = await products.get_by_id(roll.id)
+    assert (taught.unit_weight_g, taught.source, taught.is_estimate) == (60, "llm", True)
+    assert taught.density.kcal_per_100g == 140
+
+    await meals.delete(u.id, meal.id)  # журнал приём переживает: внешнего ключа нет
+    rows = (await session.execute(
+        select(MealEditORM).where(MealEditORM.user_id == u.id)
+    )).scalars().all()
+    assert [
+        (r.kind, r.meal_id, r.old_grams, r.new_grams, r.learned_piece_g, r.old_piece_g)
+        for r in rows
+    ] == [("grams", meal.id, 120, 180, 60, 40)]
+
+    # «Вернуть» ищет последнюю замену словами, выучившую штуку, и возвращает штуку как была
+    await meals.add_edit(MealEdit(user_id=u.id, meal_id=meal.id, kind="replace", item_id=7,
+                                  product_id=roll.id, learned_piece_g=60, old_piece_g=None))
+    await meals.add_edit(MealEdit(user_id=u.id, meal_id=meal.id, kind="replace", item_id=7,
+                                  product_id=roll.id, learned_piece_g=75, old_piece_g=60))
+    last = await meals.last_learned(u.id, meal.id, 7)
+    assert (last.learned_piece_g, last.old_piece_g) == (75, 60)
+    await products.set_unit_weight(roll.id, None)
+    session.expire_all()
+    assert (await products.get_by_id(roll.id)).unit_weight_g is None

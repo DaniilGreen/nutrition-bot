@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime
 from app.application.dto import ParsedItem, ParsedMessage, PlateReading
 from app.application.entities import (
     Meal,
+    MealEdit,
     MealItem,
     MealPhoto,
     Product,
@@ -205,6 +206,11 @@ class InMemoryProductRepo:
                 return p
         return None
 
+    async def set_unit_weight(self, product_id: int, unit_weight_g: float | None) -> None:
+        for p in self._by_key.values():
+            if p.id == product_id:
+                p.unit_weight_g = unit_weight_g
+
     async def get_recipe(self, product_id: int) -> Recipe | None:
         r = self._recipes.get(product_id)
         if r is None:
@@ -229,6 +235,7 @@ class InMemoryMealRepo:
         self._meals: list[Meal] = []
         self._seq = 0
         self._item_seq = 0
+        self.edits: list[MealEdit] = []  # D-116.3
 
     async def add(self, meal: Meal) -> Meal:
         self._seq += 1
@@ -532,7 +539,8 @@ class InMemoryMealRepo:
         return meal
 
     async def update_item(
-        self, user_id: int, meal_id: int, item_id: int, *, grams: float, macros: Macros
+        self, user_id: int, meal_id: int, item_id: int, *, grams: float, macros: Macros,
+        pieces: float | None = None, source: str = "edit",
     ) -> Meal | None:
         meal = next((m for m in self._meals if m.id == meal_id and m.user_id == user_id), None)
         if meal is None:
@@ -542,8 +550,17 @@ class InMemoryMealRepo:
             return meal
         item.grams = grams
         item.macros = macros
+        item.grams_source, item.pieces = source, pieces  # D-116: кто назвал вес
         meal.totals = sum_macros(i.macros for i in meal.items)
         return meal
+
+    async def add_edit(self, edit: MealEdit) -> None:
+        self.edits.append(edit)
+
+    async def last_learned(self, user_id: int, meal_id: int, item_id: int) -> MealEdit | None:
+        return next((e for e in reversed(self.edits) if (
+            e.user_id, e.meal_id, e.item_id, e.kind) == (user_id, meal_id, item_id, "replace")
+            and e.learned_piece_g is not None), None)
 
 
 class InMemoryPhotoRepo:

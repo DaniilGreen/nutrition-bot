@@ -1153,7 +1153,9 @@ async def on_item_grams_input(
         return
     await state.clear()
     meal_id, item_id = int(data.get("iw_meal", 0)), int(data.get("iw_item", 0))
-    adjusted = await _adjust_weight(app_user, assistant, meal_id, item_id, grams)
+    adjusted = await _adjust_weight(
+        app_user, assistant, meal_id, item_id, grams, how="scale" if times is not None else "typed"
+    )
     if adjusted is None:
         await _say_prompt(bot, message.chat.id, data.get("iw_prompt"), _dropped(data))
         await message.answer(_WEIGHT_GONE)
@@ -2805,18 +2807,31 @@ def _g(grams: float) -> str:
 
 
 async def _adjust_weight(
-    user: User, assistant: Assistant, meal_id: int, item_id: int, grams: float
+    user: User, assistant: Assistant, meal_id: int, item_id: int, grams: float, *,
+    how: str = "scale",
 ) -> tuple[MealLogged, str] | None:
     """Тот же `adjust_item`, что у шторки аппки (PATCH /api/meals/…/items/…): снапшот КБЖУ
     масштабируется пропорционально (INV-3), модели нет. None — позиции нет или у неё нет веса.
     Второе — след правки, как тост аппки: «гречка: было 150 г, стало 75 г»."""
-    changed = await assistant.adjust_item(user, meal_id, item_id, grams)
+    # D-116.1: каталог учит только вес, набранный числом (`how="typed"`); пресет и «x2» — это
+    # «съел больше или меньше», а не «штука весит иначе».
+    changed = await assistant.adjust_item(user, meal_id, item_id, grams, how=how)
     meal = await assistant.get_meal(user, meal_id) if changed else None
     if changed is None or meal is None:
         return None
     item, old = changed
     logged = MealLogged(meal=meal, remaining=(await assistant.today(user)).remaining)
-    return logged, f"✏️ {item.name_snapshot}: было {_g(old)} г, стало {_g(item.grams)} г"
+    return logged, (
+        f"✏️ {item.name_snapshot}: было {_g(old)} г, стало {_g(item.grams)} г{_learned(item)}"
+    )
+
+
+def _learned(item: MealItem) -> str:
+    """D-116.1: правка веса выучила штуку — каталог правится на виду, как вычет в INV-7.1."""
+    if not item.learned_piece_g:
+        return ""
+    was = f" (было {_g(item.piece_was_g)})" if item.piece_was_g else ""
+    return f" · запомнил: штука — {_g(item.learned_piece_g)} г{was}"
 
 
 async def _weight_card(
@@ -3223,11 +3238,11 @@ def _fix_trace(r: MealCorrected, *, tail: bool = True) -> str:
     """След правки (без HTML): «✏️ Поправил: гречка → булгур 150 г · запись теперь 420 ккал».
     tail=False — без ккал: карточка-виджет показывает их сама (D-60, D-61)."""
     def named(i: MealItem) -> str:
-        return f"{i.name_snapshot} {_g(i.grams)} г" if i.grams else i.name_snapshot
+        return (f"{i.name_snapshot} {_g(i.grams)} г" if i.grams else i.name_snapshot) + _learned(i)
 
     if r.kind == "adjust":
         head = "; ".join(
-            f"✏️ {o.name_snapshot}: было {_g(o.grams)} г, стало {_g(n.grams)} г"
+            f"✏️ {o.name_snapshot}: было {_g(o.grams)} г, стало {_g(n.grams)} г{_learned(n)}"
             for o, n in zip(r.old, r.new, strict=False)
         )
     elif r.kind == "delete":
@@ -3339,7 +3354,9 @@ async def _reply_weight(
         await message.answer(_GRAMS_BOUNDS)
         return
     assert items[0].id is not None
-    result = await assistant.adjust_meal_item(user, meal_id, items[0].id, grams)
+    result = await assistant.adjust_meal_item(
+        user, meal_id, items[0].id, grams, how="scale" if weight.get("times") else "typed"
+    )
     if result is None:
         await message.answer(_WEIGHT_GONE)
         return
@@ -3417,7 +3434,9 @@ async def _pick_write(
         grams = _weight_target(item, weight)
         if not MIN_PORTION_G <= grams <= MAX_PORTION_G:
             return _GRAMS_BOUNDS
-        res = await assistant.adjust_meal_item(user, meal_id, item_id, grams)
+        res = await assistant.adjust_meal_item(
+            user, meal_id, item_id, grams, how="scale" if weight.get("times") else "typed"
+        )
         return (res, None) if res else _FIX_STALE
     snapshot = copy.deepcopy(before) if before else None
     # Копия разбора: упавшая запись не должна оставить его поправленным под старый вес.
