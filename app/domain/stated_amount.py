@@ -67,6 +67,29 @@ def stated_grams(name: str) -> float | None:
     return None
 
 
+# Порция в имени для показа: вместе с «по», множителем упаковки («6x330 мл») и началом диапазона.
+# За ней слово нутриента — это состав («20 г белка»), его не трогаем.
+_SHOWN = re.compile(
+    r"(?:\bпо\s+)?(?:\b\d+\s*[xх×*–-]\s*)?" + _RE.pattern
+    + r"(?!\s*(?:of\s+)?(?:бел(?:ок|к)|жир|углевод|клетчатк|сахар|protein|fat|carb|sugar|fib))",
+    re.IGNORECASE)
+
+
+def without_portion(name: str) -> str:
+    """Имя продукта без веса и объёма (D-120): «пиво Sapporo 0.5 л» → «пиво Sapporo». В каталоге
+    это размер упаковки, а рядом в дне стоят граммы съеденного: 300 г читались как ошибка.
+    Состав остаётся: скобки с нутриентом или ккал и имена с «на 100 г» не трогаем."""
+    if _PER.search(name) or _KCAL.search(name):
+        return name
+    parts = [
+        part if part.startswith("(") and _NUTRIENT.search(part) else _SHOWN.sub(" ", part)
+        for part in re.split(r"(\([^)]*\))", name)
+    ]
+    clean = re.sub(r"\(\s*\)", " ", "".join(parts))
+    clean = re.sub(r"\s+([,;)])", r"\1", re.sub(r"\s+", " ", clean)).strip(" ,;·–-")
+    return clean or name
+
+
 # Количество штук одной позиции: больше — это уже не «три бутылки», а число из другой оперы.
 MAX_COUNT = 12.0
 # Насколько граммы модели могут отличаться от «число × количество», чтобы считаться им же.

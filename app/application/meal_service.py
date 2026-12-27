@@ -70,7 +70,7 @@ from app.domain.portions import (
     size_overrides_catalog,
 )
 from app.domain.prefs import day_start
-from app.domain.stated_amount import stated_grams, stated_total
+from app.domain.stated_amount import stated_grams, stated_total, without_portion
 from app.domain.timeframe import day_bounds_utc
 from app.domain.value_objects import ZERO_MACROS, Density, Macros, sum_macros
 
@@ -209,7 +209,8 @@ class MealService:
             macros = _item_macros(parsed_item, product, grams)
             # D-103: строка дня — имя из каталога, как бы продукт ни назвали: одна банка — одна
             # строка. Новый продукт и так назван словами человека (`_resolve_product`).
-            display_name = product.display_name
+            # Размер упаковки из имени убран: сколько съедено, говорят граммы (D-120).
+            display_name = without_portion(product.display_name)
             # INV-7.1: вычли несъедобное — скажи об этом. Человек назвал 400 г с костью,
             # увидел в ленте 260 и прочитал это как поломку (багрепорт #34). Пояснение
             # идёт в СНАПШОТ позиции, а не в имя продукта: оно про одну запись, и
@@ -563,7 +564,7 @@ class MealService:
         """
         macros = macros_for_grams(_floored(product), grams)
         item = MealItem(
-            name_snapshot=product.display_name,
+            name_snapshot=without_portion(product.display_name),
             grams=grams,
             macros=macros,
             product_id=product.id,
@@ -829,7 +830,7 @@ class MealService:
                     return None
                 raw = macros_for_grams(_floored(product), grams)
                 items.append(MealItem(
-                    name_snapshot=product.display_name, grams=grams,
+                    name_snapshot=without_portion(product.display_name), grams=grams,
                     macros=clamp_macros(raw) if is_alcoholic(product.display_name)
                     else vet_macros(raw),
                     product_id=product.id, is_estimate=product.is_estimate,

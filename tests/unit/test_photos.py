@@ -109,6 +109,8 @@ async def test_бланк_к_замеру_последний_снимок_и_с�
     assert await svc.by_scans(YOU, [scan.id]) == {}
     dropped = await svc.keep(ME, b"blank-3", "scan")           # карточка брошена
     await scans.delete(ME.id, scan.id)                         # замер удалён → SET NULL
+    for photo in repo.rows.values():                           # часы теста, а не настоящие
+        photo.created_at = NOW
     clock[0] = NOW + timedelta(days=3)
     await svc.keep(ME, b"fresh", "plate")
     assert first not in repo.rows and second not in repo.rows and dropped not in repo.rows
