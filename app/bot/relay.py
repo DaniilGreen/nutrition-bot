@@ -60,7 +60,10 @@ def take(queue: Path = QUEUE, now: float | None = None) -> list[dict[str, Any]]:
 
 async def deliver(bot: Any, dispatcher: Any, item: dict[str, Any]) -> None:
     text, tg = str(item["text"]).strip()[:1000], int(item["tg"])
-    shown = await bot.send_message(tg, f"С малинки: {text}", parse_mode=None)
+    # Без звука: о записи сообщает карточка следом, второе уведомление лишнее.
+    shown = await bot.send_message(
+        tg, f"С малинки: {text}", parse_mode=None, disable_notification=True
+    )
     message = Message(
         message_id=shown.message_id, date=datetime.now(UTC),
         chat=Chat(id=tg, type="private"),

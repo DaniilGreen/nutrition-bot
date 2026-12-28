@@ -44,7 +44,8 @@ def test_бот_прогоняет_фразу_как_сообщение_влад
     sent: list[Any] = []
 
     class Bot:
-        async def send_message(self, chat_id: int, text: str, **_: Any) -> Any:
+        async def send_message(self, chat_id: int, text: str, **kw: Any) -> Any:
+            assert kw["disable_notification"], "звук только у карточки"
             sent.append((chat_id, text))
             return NS(message_id=77)
 
