@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -58,3 +60,9 @@ def test_бот_прогоняет_фразу_как_сообщение_влад
     m = sent[1]
     assert m.text == "гречка 200 г" and m.from_user.id == OWNER
     assert m.chat.id == OWNER and m.message_id == 77
+
+
+def test_вход_не_грузит_aiogram() -> None:
+    """Вход запускается заново на каждую фразу: aiogram добавлял ~4 с ожидания."""
+    code = "import sys, app.intake, app.config, app.container; sys.exit('aiogram' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code], timeout=60).returncode == 0

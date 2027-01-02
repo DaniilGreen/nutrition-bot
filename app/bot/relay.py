@@ -20,8 +20,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from aiogram.types import Chat, Message, Update, User
-
 log = logging.getLogger(__name__)
 
 QUEUE = Path(os.environ.get("INTAKE_QUEUE", "/tmp/intake"))
@@ -59,6 +57,9 @@ def take(queue: Path = QUEUE, now: float | None = None) -> list[dict[str, Any]]:
 
 
 async def deliver(bot: Any, dispatcher: Any, item: dict[str, Any]) -> None:
+    # Здесь, а не вверху: этот модуль грузит и `app.intake`, а aiogram стоил бы ему ~4 с на фразу.
+    from aiogram.types import Chat, Message, Update, User
+
     text, tg = str(item["text"]).strip()[:1000], int(item["tg"])
     # Без звука: о записи сообщает карточка следом, второе уведомление лишнее.
     shown = await bot.send_message(
