@@ -42,16 +42,17 @@ def handle(
 
 async def owner_id() -> int | None:
     """Telegram id единственного владельца или None: двоих не угадываем."""
+    # Мимо Container: он собирает клиентов Claude и OpenAI, это ~3 с на каждую фразу.
     from app.config import get_settings
-    from app.container import Container
+    from app.infrastructure.db.base import Database
+    from app.infrastructure.db.repositories import SqlUserRepo
 
-    container = Container.create(get_settings())
+    db = Database(get_settings().database_url)
     try:
-        async with container.db.session_factory() as session:
-            _, users = container.assistant_for(session)
-            owners = [u for u in await users.list_active() if u.role == "owner"]
+        async with db.session_factory() as session:
+            owners = [u for u in await SqlUserRepo(session).list_active() if u.role == "owner"]
     finally:
-        await container.db.dispose()
+        await db.dispose()
     return owners[0].telegram_id if len(owners) == 1 else None
 
 

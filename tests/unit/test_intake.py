@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
 import sys
 import threading
@@ -62,7 +63,18 @@ def test_бот_прогоняет_фразу_как_сообщение_влад
     assert m.chat.id == OWNER and m.message_id == 77
 
 
-def test_вход_не_грузит_aiogram() -> None:
-    """Вход запускается заново на каждую фразу: aiogram добавлял ~4 с ожидания."""
-    code = "import sys, app.intake, app.config, app.container; sys.exit('aiogram' in sys.modules)"
-    assert subprocess.run([sys.executable, "-c", code], timeout=60).returncode == 0
+def test_вход_не_грузит_тяжёлое() -> None:
+    """Вход запускается заново на каждую фразу: aiogram и клиенты LLM добавляли ~4 с ожидания.
+    Базы здесь нет, поиск владельца падает на соединении: смотрим, что он успел загрузить."""
+    code = """
+import asyncio, sys
+from app import intake
+try:
+    asyncio.run(intake.owner_id())
+except OSError:
+    pass
+assert "app.infrastructure.db.repositories" in sys.modules
+sys.exit(any(m in sys.modules for m in ("aiogram", "anthropic", "openai")))
+"""
+    env = {**os.environ, "DATABASE_URL": "postgresql+asyncpg://u:p@127.0.0.1:1/none"}
+    assert subprocess.run([sys.executable, "-c", code], env=env, timeout=60).returncode == 0
